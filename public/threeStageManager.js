@@ -4666,15 +4666,17 @@
     }
 
     let _octoVecA = null, _octoVecB = null, _octoLocalA = null, _octoLocalB = null, _octoDir = null, _octoYAxis = null;
+    function ensureOctoTempVecs() {
+        if (!_octoVecA) _octoVecA = new THREE.Vector3();
+        if (!_octoVecB) _octoVecB = new THREE.Vector3();
+        if (!_octoLocalA) _octoLocalA = new THREE.Vector3();
+        if (!_octoLocalB) _octoLocalB = new THREE.Vector3();
+        if (!_octoDir) _octoDir = new THREE.Vector3();
+        if (!_octoYAxis) _octoYAxis = new THREE.Vector3(0, 1, 0);
+    }
+
     function alignCharLocalBridge(mesh, charGroup, worldFrom, worldTo) {
-        if (!_octoVecA) {
-            _octoVecA = new THREE.Vector3();
-            _octoVecB = new THREE.Vector3();
-            _octoLocalA = new THREE.Vector3();
-            _octoLocalB = new THREE.Vector3();
-            _octoDir = new THREE.Vector3();
-            _octoYAxis = new THREE.Vector3(0, 1, 0);
-        }
+        ensureOctoTempVecs();
         charGroup.worldToLocal(_octoLocalA.copy(worldFrom));
         charGroup.worldToLocal(_octoLocalB.copy(worldTo));
         _octoDir.subVectors(_octoLocalB, _octoLocalA);
@@ -4885,8 +4887,7 @@
                             }
                             slot.charGroup.updateMatrixWorld(true);
                             if (anim.sauceStreamMesh && anim.chojangMesh && anim.chojangMesh.userData.nozzleTip && anim.octoMesh && anim.octoMesh.userData.gripAnchor && sub > 0.08) {
-                                if (!_octoVecA) _octoVecA = new THREE.Vector3();
-                                if (!_octoVecB) _octoVecB = new THREE.Vector3();
+                                ensureOctoTempVecs();
                                 anim.chojangMesh.userData.nozzleTip.getWorldPosition(_octoVecA);
                                 anim.octoMesh.userData.gripAnchor.getWorldPosition(_octoVecB);
                                 alignCharLocalBridge(anim.sauceStreamMesh, slot.charGroup, _octoVecA, _octoVecB);
@@ -4968,8 +4969,7 @@
                                 }
                                 slot.charGroup.updateMatrixWorld(true);
                                 if (anim.stretchBridgeMesh && anim.octoMesh && anim.eatMouthGroup) {
-                                    if (!_octoVecA) _octoVecA = new THREE.Vector3();
-                                    if (!_octoVecB) _octoVecB = new THREE.Vector3();
+                                    ensureOctoTempVecs();
                                     _octoVecA.set(0, 0.02, 0);
                                     anim.octoMesh.localToWorld(_octoVecA);
                                     _octoVecB.set(0, -0.01, 0.048);
@@ -4993,7 +4993,7 @@
                                     let my = centerStandY + 1.25;
                                     let mz = anim.centerZ + 0.55;
                                     if (anim.eatMouthGroup) {
-                                        if (!_octoVecA) _octoVecA = new THREE.Vector3();
+                                        ensureOctoTempVecs();
                                         anim.eatMouthGroup.getWorldPosition(_octoVecA);
                                         my = _octoVecA.y;
                                         mz = _octoVecA.z;
