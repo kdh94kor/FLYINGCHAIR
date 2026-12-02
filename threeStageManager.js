@@ -1393,9 +1393,10 @@
             depthWrite: false
         });
         const sprite = new THREE.Sprite(mat);
+        sprite.center.set(0.5, 0);
         sprite.scale.set(info.scaleW, info.scaleH, 1);
         sprite.renderOrder = 999;
-        sprite.userData = { canvas: canvas, texture: texture };
+        sprite.userData = { canvas: canvas, texture: texture, tier: 0, staggerOffset: 0 };
         return sprite;
     }
 
@@ -3290,6 +3291,42 @@
     // ─────────────────────────────────────────────────────────────
     // 11. 3D Speech Bubble System (Multi-line & Anti-Overlap Staggering)
     // ─────────────────────────────────────────────────────────────
+    let _bubbleCamUp = null, _bubbleWorldPos = null, _bubbleLocalPos = null;
+    function ensureBubbleTempVecs() {
+        if (!_bubbleCamUp) _bubbleCamUp = new THREE.Vector3();
+        if (!_bubbleWorldPos) _bubbleWorldPos = new THREE.Vector3();
+        if (!_bubbleLocalPos) _bubbleLocalPos = new THREE.Vector3();
+    }
+
+    function updateSpeechBubblePosition(slot) {
+        if (!slot || !slot.bubbleSprite || !slot.bubbleSprite.visible || !slot.charGroup || !camera) return;
+        ensureBubbleTempVecs();
+        _bubbleCamUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+        slot.charGroup.updateMatrixWorld(false);
+        if (slot.avatarMeshes && slot.avatarMeshes.headGroup) {
+            slot.avatarMeshes.headGroup.getWorldPosition(_bubbleWorldPos);
+        } else {
+            _bubbleWorldPos.set(0, 1.3, 0);
+            slot.charGroup.localToWorld(_bubbleWorldPos);
+        }
+        const isAlien = !!(slot.avatarMeshes && slot.avatarMeshes.isAlien);
+        const baseOffset = isAlien ? 1.66 : 1.38;
+        const staggerOffset = (slot.bubbleSprite.userData && slot.bubbleSprite.userData.staggerOffset) || 0;
+        _bubbleWorldPos.addScaledVector(_bubbleCamUp, baseOffset + staggerOffset);
+        _bubbleLocalPos.copy(_bubbleWorldPos);
+        slot.charGroup.worldToLocal(_bubbleLocalPos);
+        slot.bubbleSprite.position.copy(_bubbleLocalPos);
+    }
+
+    function updateVisibleSpeechBubbles() {
+        for (let i = 0; i < chairSlots.length; i++) {
+            const slot = chairSlots[i];
+            if (slot && slot.bubbleSprite && slot.bubbleSprite.visible) {
+                updateSpeechBubblePosition(slot);
+            }
+        }
+    }
+
     function showSpeechBubble(playerId, text) {
         if (!isInitialized) return;
         const slot = chairSlots.find(s => s.player && s.player.id === playerId);
@@ -3301,32 +3338,34 @@
 
         slot.bubbleSprite.scale.set(info.scaleW, info.scaleH, 1);
 
-        const leftSlot = chairSlots.find(s => s.index === slot.index - 1);
-        const rightSlot = chairSlots.find(s => s.index === slot.index + 1);
-        const neighborSpeaking = (leftSlot && leftSlot.bubbleSprite && leftSlot.bubbleSprite.visible) ||
-                                 (rightSlot && rightSlot.bubbleSprite && rightSlot.bubbleSprite.visible);
+        const neighbors = [
+            chairSlots.find(s => s.index === slot.index - 1),
+            chairSlots.find(s => s.index === slot.index + 1)
+        ].filter(n => n && n.bubbleSprite && n.bubbleSprite.visible);
 
-        let targetY = 4.2;
-        if (chairSlots.length >= 6) {
-            targetY = (slot.index % 2 === 1) ? 5.2 : 4.3;
-            if (neighborSpeaking) {
-                targetY += (slot.index % 2 === 1) ? 0.75 : 0.6;
-            }
-        } else {
-            if (slot.index % 2 === 1) {
-                targetY = 4.55;
-            }
-            if (neighborSpeaking) {
-                targetY += 0.35;
-            }
+        let tier = 0;
+        let staggerOffset = 0;
+        const overlappingTier0 = neighbors.filter(n => {
+            const distX = Math.abs(slot.x - n.x);
+            const neededX = (info.scaleW + n.bubbleSprite.scale.x) * 0.5 + 0.16;
+            return distX < neededX && ((n.bubbleSprite.userData && n.bubbleSprite.userData.tier) || 0) === 0;
+        });
+        if (overlappingTier0.length > 0) {
+            tier = 1;
+            staggerOffset = Math.max(...overlappingTier0.map(n => n.bubbleSprite.scale.y)) + 0.14;
         }
-        slot.bubbleSprite.position.set(0, targetY, 0);
+
+        slot.bubbleSprite.userData.tier = tier;
+        slot.bubbleSprite.userData.staggerOffset = staggerOffset;
         slot.bubbleSprite.visible = true;
+        updateSpeechBubblePosition(slot);
 
         if (slot.bubbleTimeout) clearTimeout(slot.bubbleTimeout);
         const displayDuration = Math.min(6000, Math.max(3600, text.length * 130));
         slot.bubbleTimeout = setTimeout(() => {
             slot.bubbleSprite.visible = false;
+            slot.bubbleSprite.userData.tier = 0;
+            slot.bubbleSprite.userData.staggerOffset = 0;
         }, displayDuration);
     }
 
@@ -3561,6 +3600,7 @@
             }
         }
 
+        updateVisibleSpeechBubbles();
         renderer.render(scene, camera);
     }
 
