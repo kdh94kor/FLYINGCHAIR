@@ -813,10 +813,12 @@
             pointer-events: none;
             opacity: 0;
             transition: transform 0.26s cubic-bezier(0.18, 1.3, 0.4, 1), opacity 0.2s;
-            white-space: nowrap;
+            white-space: normal;
+            word-break: keep-all;
+            text-align: center;
+            line-height: 1.25;
+            width: max-content;
             max-width: 94%;
-            overflow: hidden;
-            text-overflow: ellipsis;
         }
         .duel-fx-banner.show {
             opacity: 1;
@@ -887,7 +889,7 @@
             .duel-modal { padding: 12px; }
             .duel-ring-stage { height: 180px; }
             .duel-score-name { max-width: 86px; font-size: 0.76rem; }
-            .duel-fx-banner { font-size: 0.92rem; padding: 4px 10px; }
+            .duel-fx-banner { font-size: 0.78rem; padding: 4px 10px; }
             .duel-choice-btn { padding: 10px 6px; font-size: 0.82rem; }
         }
 
@@ -2452,7 +2454,7 @@
                     </div>
                     <div style="background:rgba(255,255,255,0.03); padding:18px; border-radius:14px; border:1px solid rgba(255,255,255,0.06);">
                         <h3 style="font-size:1.05rem; font-weight:700; color:var(--toss-blue); margin-bottom:8px;">⚡ 14종 전략 특수 아이템</h3>
-                        <p style="font-size:0.88rem; line-height:1.6;">유도 미사일, 낙지잡아와(해루질 실시간 생중계 미니게임 · 3회 실패 시 45초 기절 · 성공 시 초장 먹방 퍼포먼스!), 결투신청(1:1 링 3판 2선승 복싱), 공격반사, 떠넘기기, 폭탄해체하기, 염전으로 보내기, 이지스 방패, 금기어 변경/추가/삭제, 상어/악어/부산갈매기 소환 등 전세를 뒤집는 전략 아이템으로 역전승을 거두세요.</p>
+                        <p style="font-size:0.88rem; line-height:1.6;">유도 미사일, 낙지잡아와(해루질 실시간 생중계 미니게임 · 3회 실패 시 45초 기절 · 성공 시 초장 먹방 퍼포먼스!), 결투신청(1:1 링 3라운드 복싱 · 조기 승리), 공격반사, 떠넘기기, 폭탄해체하기, 염전으로 보내기, 이지스 방패, 금기어 변경/추가/삭제, 상어/악어/부산갈매기 소환 등 전세를 뒤집는 전략 아이템으로 역전승을 거두세요.</p>
                     </div>
                     <div style="background:rgba(255,255,255,0.03); padding:18px; border-radius:14px; border:1px solid rgba(255,255,255,0.06);">
                         <h3 style="font-size:1.05rem; font-weight:700; color:var(--toss-blue); margin-bottom:8px;">📱 모바일 앱 전환 완벽 복구</h3>
@@ -2894,7 +2896,7 @@
     <div id="modal-duel-arena" class="modal-overlay hidden notranslate" translate="no">
         <div class="modal duel-modal notranslate" translate="no">
             <div class="duel-top-bar">
-                <span id="duel-round-badge" class="duel-round-pill">🥊 ROUND 1 / 3 (3판 2선승)</span>
+                <span id="duel-round-badge" class="duel-round-pill">🥊 ROUND 1 / 3 (최대 3라운드)</span>
                 <span id="duel-timer-text" class="duel-timer-pill">5.0초</span>
             </div>
             <div class="duel-timer-bar">
@@ -4289,15 +4291,18 @@
                 if (typeof updateMissingPlayersUI === 'function') updateMissingPlayersUI();
                 renderStage(); // always re-render to keep seats in sync after player leaves
                 if (state.room.status === 'playing') {
+                    if (!chatUiInterval) chatUiInterval = setInterval(updateChatUI, 1000);
                     renderWordsPanel();
                     renderInventory();
                     syncWaitingAnimalsVisuals();
+                    updateChatUI();
                 } else if (state.room.status === 'finished') {
                     stopGameLoopIntervals();
                     closeActiveGameModals();
                     clearAllWaitingAnimals();
                     showStatsModal();
                 } else {
+                    if (chatUiInterval) { clearInterval(chatUiInterval); chatUiInterval = null; }
                     clearAllWaitingAnimals();
                 }
             } else if (data.type === 'CHAT_BROADCAST') {
@@ -8865,6 +8870,34 @@
             }
         }
 
+        /**
+         * Evaluates regular round outcomes (R1..R3) and detects insurmountable early leads
+         * (e.g. R1 challenger hits, R2 target misses -> R3 cannot change winner).
+         */
+        function evaluateDuelRegularOutcome(round, challengerWins, targetWins, challengerId, targetId) {
+            const remChallenger = (round < 1 ? 1 : 0) + (round < 3 ? 1 : 0);
+            const remTarget = (round < 2 ? 1 : 0);
+            const maxChallenger = challengerWins + remChallenger;
+            const maxTarget = targetWins + remTarget;
+
+            if (challengerWins >= 2 || challengerWins > maxTarget) {
+                return { matchWinnerId: challengerId, matchLoserId: targetId, triggerFinalMatch: false, earlyWin: round < 3 };
+            }
+            if (targetWins >= 2 || targetWins > maxChallenger) {
+                return { matchWinnerId: targetId, matchLoserId: challengerId, triggerFinalMatch: false, earlyWin: round < 3 };
+            }
+            if (round >= 3) {
+                if (challengerWins > targetWins) {
+                    return { matchWinnerId: challengerId, matchLoserId: targetId, triggerFinalMatch: false, earlyWin: false };
+                }
+                if (targetWins > challengerWins) {
+                    return { matchWinnerId: targetId, matchLoserId: challengerId, triggerFinalMatch: false, earlyWin: false };
+                }
+                return { matchWinnerId: null, matchLoserId: null, triggerFinalMatch: true, earlyWin: false };
+            }
+            return { matchWinnerId: null, matchLoserId: null, triggerFinalMatch: false, earlyWin: false };
+        }
+
         function resolveDuelRoundOnHost(duelId, expectedRound) {
             const d = activeDuels[duelId];
             if (!d || d.phase !== 'choosing' || d.round !== expectedRound) return;
@@ -8883,6 +8916,7 @@
             const dodgeDir = (d.dodgeChoice === 'left' || d.dodgeChoice === 'right')
                 ? d.dodgeChoice
                 : (Math.random() < 0.5 ? 'left' : 'right');
+            const dodgeStyle = Math.random() < 0.5 ? 'duck' : 'sway';
 
             // Same direction = defender moved their face right into the incoming punch -> HIT!
             // Opposite direction = defender moved their face away from the incoming punch -> DODGE!
@@ -8891,6 +8925,7 @@
             let matchWinnerId = null;
             let matchLoserId = null;
             let triggerFinalMatch = false;
+            let earlyWin = false;
 
             if (d.isFinalMatch) {
                 // FINAL MATCH sudden-death rule:
@@ -8914,25 +8949,13 @@
                     else d.targetWins++;
                 }
 
-                if (d.challengerWins >= 2) {
-                    matchWinnerId = d.challengerId;
-                    matchLoserId = d.targetId;
-                } else if (d.targetWins >= 2) {
-                    matchWinnerId = d.targetId;
-                    matchLoserId = d.challengerId;
-                } else if (d.round >= 3) {
-                    if (d.challengerWins > d.targetWins) {
-                        matchWinnerId = d.challengerId;
-                        matchLoserId = d.targetId;
-                    } else if (d.targetWins > d.challengerWins) {
-                        matchWinnerId = d.targetId;
-                        matchLoserId = d.challengerId;
-                    } else {
-                        // Tied after 3 rounds (0:0 three draws in a row, or 1:1 tie) -> Referee Sky Coin Toss Final Match!
-                        triggerFinalMatch = true;
-                    }
-                }
+                const outcome = evaluateDuelRegularOutcome(d.round, d.challengerWins, d.targetWins, d.challengerId, d.targetId);
+                matchWinnerId = outcome.matchWinnerId;
+                matchLoserId = outcome.matchLoserId;
+                triggerFinalMatch = outcome.triggerFinalMatch;
+                earlyWin = outcome.earlyWin;
             }
+            d.earlyWin = !!earlyWin;
 
             const resolvePayload = {
                 duelId: d.duelId,
@@ -8942,13 +8965,15 @@
                 defenderId: d.defenderId,
                 attackDir,
                 dodgeDir,
+                dodgeStyle,
                 hit,
                 roundWinnerId,
                 challengerWins: d.challengerWins,
                 targetWins: d.targetWins,
                 matchWinnerId,
                 matchLoserId,
-                triggerFinalMatch
+                triggerFinalMatch,
+                earlyWin
             };
 
             const ch = findPlayerById(d.challengerId);
@@ -9099,7 +9124,8 @@
                 loserName: loser ? loser.name : d.targetName,
                 challengerWins: d.challengerWins,
                 targetWins: d.targetWins,
-                wasFinalMatch: !!d.isFinalMatch
+                wasFinalMatch: !!d.isFinalMatch,
+                earlyWin: !!d.earlyWin
             };
 
             if (currentMode === MODE_HOST) {
@@ -9191,7 +9217,22 @@
             } else if (eventType === 'duel_round_resolve') {
                 playDuelSlowMoResolution(data);
             } else if (eventType === 'duel_finish') {
-                const modeLabel = data.wasFinalMatch ? '파이널매치 끝에 ' : '';
+                const modeLabel = data.wasFinalMatch ? '파이널매치 끝에 ' : (data.earlyWin ? '2라운드 조기 확정으로 ' : '');
+                if (currentMode === MODE_GUEST) {
+                    const winner = findPlayerById(data.winnerId);
+                    if (winner) {
+                        winner.status = PlayerState.STATUS.IDLE;
+                        winner.activeDuel = null;
+                    }
+                    const loser = findPlayerById(data.loserId);
+                    if (loser) {
+                        loser.status = PlayerState.STATUS.DEAD_DUEL;
+                        loser.activeDuel = null;
+                        if (!loser.penaltyEndTime || loser.penaltyEndTime <= Date.now()) {
+                            loser.penaltyEndTime = Date.now() + DUEL_STUN_MS;
+                        }
+                    }
+                }
                 sysChat(`🥊 [결투 종료] ${data.winnerName}님이 ${modeLabel}승리를 거두었습니다! 패배한 ${data.loserName}님은 눈탱이 밤탱이가 되어 30초간 기절합니다!`);
                 closeDuelArenaModal();
                 renderStage();
@@ -9389,7 +9430,7 @@
                 roundBadge.className = isFinal ? 'duel-round-pill final-mode' : 'duel-round-pill';
                 roundBadge.textContent = isFinal
                     ? '⚡ FINAL MATCH (단판 승부)'
-                    : `🥊 ROUND ${snap.round} / 3 (3판 2선승)`;
+                    : `🥊 ROUND ${snap.round} / 3 (최대 3라운드)`;
             }
 
             const p1IsAtk = snap.attackerId === snap.challengerId;
@@ -9564,10 +9605,12 @@
             const defName = p1IsAtk ? clientDuelState.targetName : clientDuelState.challengerName;
             const atkKor = res.attackDir === 'left' ? '레프트' : '라이트';
             const defKor = res.dodgeDir === 'left' ? '레프트' : '라이트';
+            const dodgeStyle = res.dodgeStyle === 'sway' ? 'sway' : 'duck';
+            const dodgeStyleKor = dodgeStyle === 'duck' ? '더킹' : '스웨이';
 
             if (stage) stage.classList.add('slowmo-mode');
             if (slowBadge) slowBadge.classList.remove('hidden');
-            if (banner) banner.textContent = `🎬 ${atkName} [${atkKor} 공격] vs ${defName} [${defKor} 얼굴 이동]!`;
+            if (banner) banner.textContent = `🎬 ${atkName} [${atkKor} 공격] vs ${defName} [${defKor} ${dodgeStyleKor}]!`;
             if (hint) hint.textContent = '슬로우모션 판정 중...';
 
             const povRole = (state.myId === res.attackerId)
@@ -9579,6 +9622,7 @@
                     povRole,
                     attackDir: res.attackDir,
                     dodgeDir: res.dodgeDir,
+                    dodgeStyle,
                     hit: res.hit,
                     isFinalMatch: !!res.isFinalMatch,
                     durationMs: DUEL_SLOWMO_TOTAL_MS,
@@ -9590,6 +9634,10 @@
             addDuelClientTimeout(() => {
                 if (!clientDuelState || clientDuelState.duelId !== res.duelId) return;
                 renderDuelScorePips(res.challengerWins, res.targetWins);
+
+                const winName = res.matchWinnerId
+                    ? (res.matchWinnerId === clientDuelState.challengerId ? clientDuelState.challengerName : clientDuelState.targetName)
+                    : '';
 
                 if (res.hit) {
                     playDuelHitSound();
@@ -9610,19 +9658,22 @@
                     if (fxBanner) {
                         fxBanner.className = 'duel-fx-banner dodge show';
                         fxBanner.textContent = res.isFinalMatch
-                            ? `💨 파이널 ${defKor} 회피 성공!! 최종 승리!`
-                            : `💨 ${defKor} 회피 성공! (무승부)`;
+                            ? `💨 파이널 ${defKor} ${dodgeStyleKor} 회피 성공!! 최종 승리!`
+                            : (res.earlyWin && res.matchWinnerId
+                                ? `💨 ${defKor} ${dodgeStyleKor} 회피 성공!! (조기 승리 확정)`
+                                : `💨 ${defKor} ${dodgeStyleKor} 회피 성공! (무승부)`);
                     }
                     if (banner) banner.textContent = res.isFinalMatch
                         ? `🏆 파이널매치 회피 성공! ${defName} 최종 승리!`
-                        : `💨 깔끔한 회피! 누구도 승점 없이 무승부!`;
+                        : (res.earlyWin && res.matchWinnerId
+                            ? `🏆 회피 성공으로 승부 확정! ${winName} 조기 승리!`
+                            : `💨 깔끔한 회피! 누구도 승점 없이 무승부!`);
                 }
 
                 if (res.matchWinnerId) {
-                    const winName = res.matchWinnerId === clientDuelState.challengerId
-                        ? clientDuelState.challengerName
-                        : clientDuelState.targetName;
-                    if (hint) hint.textContent = `🏆 ${winName} 최종 승리! 패배자는 30초 눈탱이 밤탱이 기절!`;
+                    if (hint) hint.textContent = res.earlyWin
+                        ? `🏆 ${winName} 2라운드 조기 승리 확정! 패배자는 30초 눈탱이 밤탱이 기절!`
+                        : `🏆 ${winName} 최종 승리! 패배자는 30초 눈탱이 밤탱이 기절!`;
                 } else if (res.triggerFinalMatch) {
                     if (hint) hint.textContent = '⚡ 승부가 나지 않아 심판 동전 던지기 파이널매치로 돌입합니다!';
                 } else {
@@ -10161,6 +10212,14 @@
             const arena3D = getOctopusArena3D();
             if (eventType === 'octopus_start') {
                 try { playSaltAbductSound(); } catch (e) {}
+                if (currentMode === MODE_GUEST) {
+                    const diver = findPlayerById(data.diverId);
+                    if (diver) {
+                        diver.status = PlayerState.STATUS.OCTOPUS_HUNT;
+                        diver.activeOctopus = data;
+                    }
+                }
+                updateChatUI();
                 if (currentViewMode === '3D' && window.ThreeStageManager && window.ThreeStageManager.isInitialized() && typeof window.ThreeStageManager.triggerOctopusDive === 'function') {
                     window.ThreeStageManager.triggerOctopusDive(data.diverId);
                 } else {
@@ -10168,6 +10227,7 @@
                 }
             } else if (eventType === 'octopus_underwater') {
                 openOctopusModal(data);
+                updateChatUI();
             } else if (eventType === 'octopus_peek') {
                 if (!clientOctopusState || clientOctopusState.huntId !== data.huntId) {
                     if (!clientOctopusState || !clientOctopusState.spectatorClosed) openOctopusModal(data);
@@ -10212,6 +10272,17 @@
                     updateOctopusModalUI();
                 }
             } else if (eventType === 'octopus_bomb_explode') {
+                if (currentMode === MODE_GUEST) {
+                    const diver = findPlayerById(data.diverId);
+                    if (diver) {
+                        diver.status = PlayerState.STATUS.DEAD_OCTOPUS;
+                        diver.activeOctopus = null;
+                        diver.octopusBombDead = true;
+                        if (!diver.penaltyEndTime || diver.penaltyEndTime <= Date.now()) {
+                            diver.penaltyEndTime = Date.now() + OCTOPUS_DEATH_STUN_MS;
+                        }
+                    }
+                }
                 if (clientOctopusState && clientOctopusState.huntId === data.huntId) {
                     clientOctopusState.failed = true;
                     clientOctopusState.explodedByBomb = true;
@@ -10224,6 +10295,7 @@
                     if (grabBtn) grabBtn.disabled = true;
                     updateOctopusModalUI();
                 }
+                updateChatUI();
                 try { playBombExplosionSound(); } catch (e) {}
                 if (currentViewMode === '3D' && window.ThreeStageManager && window.ThreeStageManager.isInitialized() && typeof window.ThreeStageManager.triggerOctopusWaterExplosion === 'function') {
                     window.ThreeStageManager.triggerOctopusWaterExplosion(data.diverId);
@@ -10274,6 +10346,17 @@
                     createOctopusSuccessShow2D(data.diverId);
                 }
             } else if (eventType === 'octopus_fail_death') {
+                if (currentMode === MODE_GUEST) {
+                    const diver = findPlayerById(data.diverId);
+                    if (diver) {
+                        diver.status = PlayerState.STATUS.DEAD_OCTOPUS;
+                        diver.activeOctopus = null;
+                        diver.octopusBombDead = false;
+                        if (!diver.penaltyEndTime || diver.penaltyEndTime <= Date.now()) {
+                            diver.penaltyEndTime = Date.now() + OCTOPUS_DEATH_STUN_MS;
+                        }
+                    }
+                }
                 const drownScale = Math.max(0.12, Number(window.__TEST_OCTOPUS_SHOW_SCALE) || 1);
                 const drownMs = Math.round(2800 * drownScale);
                 const gurgleAtMs = Math.round(1600 * drownScale);
@@ -10301,9 +10384,11 @@
                         }
                     }, gurgleAtMs);
                 }
+                updateChatUI();
                 addOctopusClientTimer(() => closeOctopusModalUI(), drownMs + 150);
             } else if (eventType === 'octopus_abort') {
                 closeOctopusModalUI();
+                updateChatUI();
             }
         }
 
@@ -12050,6 +12135,48 @@
             }, 800);
         }
         
+        /**
+         * Returns the chat input placeholder for all incapacitated statuses, placing
+         * the mute countdown upfront so it never truncates on narrow/mobile viewports.
+         */
+        function getIncapacitatedChatPlaceholder(me, remainSec) {
+            const remainTag = remainSec > 0 ? `[채팅금지 ${remainSec}초] ` : '';
+            if (PlayerState.isSnatchedByGull(me)) {
+                return `🦅 ${remainTag}갈매기에게 납치됨...`;
+            }
+            if (PlayerState.isBittenByShark(me)) {
+                return `🦈 ${remainTag}상어에게 물려 기절 중...`;
+            }
+            if (PlayerState.isBittenByGator(me)) {
+                return `🐊 ${remainTag}악어 습격으로 기절 중...`;
+            }
+            if (me.status === PlayerState.STATUS.DEAD_MISSILE) {
+                return `🚀 ${remainTag}미사일 피격으로 기절 중...`;
+            }
+            if (me.status === PlayerState.STATUS.DEAD_BOMB) {
+                return `💣 ${remainTag}폭탄 충격으로 기절 중...`;
+            }
+            if (PlayerState.isAtSaltFarm(me)) {
+                const pct = (me.saltFarm && typeof me.saltFarm.progress === 'number') ? me.saltFarm.progress : 0;
+                return `🧂 염전 소금 채취 중 (${pct}%)`;
+            }
+            if (PlayerState.isDueling(me)) {
+                return '🥊 결투장 링 위에서 1:1 결투 진행 중...';
+            }
+            if (PlayerState.isKnockedOutByDuel(me)) {
+                return `🥊 ${remainTag}결투 패배(눈탱이 밤탱이) 기절 중...`;
+            }
+            if (PlayerState.isHuntingOctopus(me)) {
+                return '🐙 수중 해루질 낙지잡이 진행 중...';
+            }
+            if (PlayerState.isDeadFromOctopus(me)) {
+                return me.octopusBombDead
+                    ? `💥 ${remainTag}수중 폭탄 폭사로 기절 중...`
+                    : `🫧 ${remainTag}해루질 호흡 부족으로 기절 중...`;
+            }
+            return `⏳ ${remainTag}기절 상태로 채팅 불가...`;
+        }
+
         function updateChatUI() {
             if (state.room.status !== 'playing') return;
             
@@ -12063,33 +12190,14 @@
             const me = findPlayerById(state.myId);
             if (!me) return;
             
-            let remainText = "";
-            if (me.penaltyEndTime) {
-                const remainSec = Math.max(0, Math.ceil((me.penaltyEndTime - Date.now()) / 1000));
-                if (remainSec > 0) remainText = ` (남은 시간: ${remainSec}초)`;
-            }
+            const remainSec = me.penaltyEndTime
+                ? Math.max(0, Math.ceil((me.penaltyEndTime - Date.now()) / 1000))
+                : 0;
 
             if (PlayerState.isIncapacitated(me)) {
                 els.chatInput.disabled = true; els.chatSend.disabled = true;
                 els.chatInput.value = '';
-                if (PlayerState.isSnatchedByGull(me)) {
-                    els.chatInput.placeholder = `🦅 갈매기에게 납치됨...${remainText}`;
-                } else if (PlayerState.isBittenByShark(me)) {
-                    els.chatInput.placeholder = `🦈 상어에게 물려 기절 중...${remainText}`;
-                } else if (PlayerState.isBittenByGator(me)) {
-                    els.chatInput.placeholder = `🐊 악어 떼의 습격으로 기절 중...${remainText}`;
-                } else if (me.status === PlayerState.STATUS.DEAD_MISSILE) {
-                    els.chatInput.placeholder = `🚀 미사일에 격추되어 기절 중...${remainText}`;
-                } else if (me.status === PlayerState.STATUS.DEAD_BOMB) {
-                    els.chatInput.placeholder = `💣 폭탄에 맞아 그을려 말할 수 없습니다...${remainText}`;
-                } else if (PlayerState.isAtSaltFarm(me)) {
-                    const pct = (me.saltFarm && typeof me.saltFarm.progress === 'number') ? me.saltFarm.progress : 0;
-                    els.chatInput.placeholder = `🧂 염전에서 소금을 채취해야 복귀할 수 있습니다 (${pct}%)`;
-                } else if (PlayerState.isDueling(me)) {
-                    els.chatInput.placeholder = '🥊 결투장 링 위에서 1:1 결투 진행 중입니다...';
-                } else if (PlayerState.isKnockedOutByDuel(me)) {
-                    els.chatInput.placeholder = `🥊 결투에서 패배해 눈탱이 밤탱이로 기절 중...${remainText}`;
-                }
+                els.chatInput.placeholder = getIncapacitatedChatPlaceholder(me, remainSec);
             } else if (PlayerState.isAway(me)) {
                 els.chatInput.disabled = true; els.chatSend.disabled = true;
                 els.chatInput.value = '';

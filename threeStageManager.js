@@ -5179,6 +5179,7 @@
             preChoice: null,     // 'left' | 'right' | null
             attackDir: 'left',
             dodgeDir: 'right',
+            dodgeStyle: 'duck',  // 'duck' | 'sway'
             hit: false,
             animElapsed: 0,
             animDuration: 2.4,
@@ -5193,6 +5194,24 @@
             oppHeadOffsetX: 0,
             fpPunchProgress: 0
         };
+
+        /**
+         * Positions opponent arms into a tight peek-a-boo boxing guard instead of flared arms.
+         */
+        function applyOpponentBoxingGuard(charObj, isDefender, bob = 0, postHitU = 0) {
+            if (!charObj) return;
+            if (isDefender) {
+                charObj.leftArm.position.set(-0.45, 0.78, 0.16);
+                charObj.rightArm.position.set(0.45, 0.78, 0.16);
+                charObj.leftArm.rotation.set(-2.48 + bob + postHitU * 0.9, 0.46, 0.34 - postHitU * 0.65);
+                charObj.rightArm.rotation.set(-2.48 - bob + postHitU * 0.9, -0.46, -0.34 + postHitU * 0.65);
+            } else {
+                charObj.leftArm.position.set(-0.48, 0.76, 0.16);
+                charObj.rightArm.position.set(0.48, 0.76, 0.16);
+                charObj.leftArm.rotation.set(-2.26 + bob, 0.32, 0.22);
+                charObj.rightArm.rotation.set(-2.26 - bob, -0.32, -0.22);
+            }
+        }
 
         function makeGloveMesh(isRed, scale = 1.0) {
             const g = new THREE.Group();
@@ -5561,10 +5580,7 @@
             oppChar.rightArm.add(oppRightGlove);
 
             // Boxing high guard pose facing +Z
-            oppChar.leftArm.position.set(-0.56, 0.76, 0.14);
-            oppChar.rightArm.position.set(0.56, 0.76, 0.14);
-            oppChar.leftArm.rotation.set(-2.15, 0.25, 0.35);
-            oppChar.rightArm.rotation.set(-2.15, -0.25, -0.35);
+            applyOpponentBoxingGuard(oppChar, true, 0, 0);
 
             oppRoot.add(oppChar.group);
             dScene.add(oppRoot);
@@ -5698,6 +5714,9 @@
             dState.povRole = opts.povRole || dState.povRole || 'attacker';
             dState.attackDir = opts.attackDir || 'left';
             dState.dodgeDir = opts.dodgeDir || 'right';
+            dState.dodgeStyle = (opts.dodgeStyle === 'duck' || opts.dodgeStyle === 'sway')
+                ? opts.dodgeStyle
+                : (Math.random() < 0.5 ? 'duck' : 'sway');
             dState.hit = !!opts.hit;
             dState.isFinalMatch = !!opts.isFinalMatch;
             dState.animElapsed = 0;
@@ -5806,12 +5825,11 @@
                     oppRoot.rotation.set(0, 0, -sway * 0.4);
                     oppChar.headGroup.position.set(0, 1.3, 0);
                     oppChar.headGroup.rotation.set(0, 0, 0);
+                    oppChar.leftLeg.rotation.set(0, 0, -0.07);
+                    oppChar.rightLeg.rotation.set(0, 0, 0.07);
                     oppChar.normalFaceGroup.visible = true;
                     oppChar.duelFaceGroup.visible = false;
-                    oppChar.leftArm.position.set(-0.56, 0.76, 0.14);
-                    oppChar.rightArm.position.set(0.56, 0.76, 0.14);
-                    oppChar.leftArm.rotation.set(-2.15 + bob, 0.25, 0.35);
-                    oppChar.rightArm.rotation.set(-2.15 - bob, -0.25, -0.35);
+                    applyOpponentBoxingGuard(oppChar, !isDef, bob, 0);
                 }
 
                 if (fpLeftPivot && fpRightPivot) {
@@ -5877,32 +5895,42 @@
                     shakeY = Math.cos(t * 57) * k;
                 }
 
+                const isDuck = dState.dodgeStyle !== 'sway';
+
                 if (dState.povRole === 'defender') {
                     // DEFENDER FIRST-PERSON POV:
-                    // My camera (head/face) weaves toward dodgeSign; Opponent in front throws slow-mo punch into atkSign!
+                    // My camera (head/face) performs boxing duck (diagonal-down) or sway (diagonal-backward) toward dodgeSign
                     const hitRecoilZ = (dState.hit && t >= imp) ? Math.sin(Math.min(1, (t - imp) / 0.45) * Math.PI) * 0.28 : 0;
-                    const myCamX = dodgeSign * 0.56 * weaveU + shakeX;
-                    const myCamY = 2.22 - 0.11 * weaveU + shakeY;
-                    const myCamZ = 2.18 + hitRecoilZ;
+                    const myCamX = (isDuck ? dodgeSign * 0.66 : dodgeSign * 0.58) * weaveU + shakeX;
+                    const myCamY = (isDuck
+                        ? 2.22 - (dState.hit ? 0.18 : 0.46) * weaveU
+                        : 2.22 - 0.14 * weaveU) + shakeY;
+                    const myCamZ = (isDuck
+                        ? 2.18 - (dState.hit ? 0 : 0.12 * weaveU)
+                        : 2.18 + (dState.hit ? 0.16 : 0.48) * weaveU) + hitRecoilZ;
 
                     dCamera.position.set(myCamX, myCamY, myCamZ);
-                    dCamera.lookAt(myCamX * 0.45, 2.10, -0.35);
-                    dCamera.rotation.z = -dodgeSign * 0.16 * weaveU + (dState.hit && t >= imp ? dodgeSign * 0.18 : 0);
+                    dCamera.lookAt(myCamX * 0.42, isDuck ? 2.12 : 2.08, -0.35);
+                    dCamera.rotation.z = -(isDuck ? 0.22 : 0.18) * dodgeSign * weaveU + (dState.hit && t >= imp ? dodgeSign * 0.18 : 0);
                     syncFpRigToCamera();
 
                     dState.oppHeadOffsetX = myCamX;
 
                     if (fpLeftPivot && fpRightPivot) {
-                        fpLeftPivot.position.set(-0.46, -0.36, -0.78);
-                        fpRightPivot.position.set(0.46, -0.36, -0.78);
-                        fpLeftPivot.rotation.set(0.24, 0.2, 0.18);
-                        fpRightPivot.rotation.set(0.24, -0.2, -0.18);
+                        fpLeftPivot.position.set(-0.36, -0.28, -0.75);
+                        fpRightPivot.position.set(0.36, -0.28, -0.75);
+                        fpLeftPivot.rotation.set(0.28, 0.28, 0.22);
+                        fpRightPivot.rotation.set(0.28, -0.28, -0.22);
                     }
 
                     if (oppRoot && oppChar) {
                         const lungeZ = -0.45 + Math.max(0, reach) * 0.85;
                         oppRoot.position.set(atkSign * 0.14 * Math.max(0, reach), 0.90, lungeZ);
                         oppRoot.rotation.set(0.08 * Math.max(0, reach), -atkSign * 0.18 * Math.max(0, reach), 0);
+                        oppChar.headGroup.position.set(0, 1.3, 0);
+                        oppChar.headGroup.rotation.set(0, 0, 0);
+                        oppChar.leftLeg.rotation.set(0, 0, -0.07);
+                        oppChar.rightLeg.rotation.set(0, 0, 0.07);
 
                         const punchArm = atkSign < 0 ? oppChar.leftArm : oppChar.rightArm;
                         const guardArm = atkSign < 0 ? oppChar.rightArm : oppChar.leftArm;
@@ -5918,13 +5946,13 @@
                         punchArm.rotation.set(-Math.PI / 2 - 0.06, 0, 0);
                         if (pGlove) pGlove.scale.setScalar(1.05 + Math.max(0, reach) * 0.42);
 
-                        guardArm.position.set(-atkSign * 0.56, 0.76, 0.14);
-                        guardArm.rotation.set(-2.15, -atkSign * 0.25, -atkSign * 0.35);
+                        guardArm.position.set(-atkSign * 0.46, 0.78, 0.16);
+                        guardArm.rotation.set(-2.42, atkSign * 0.42, atkSign * 0.30);
                         if (gGlove) gGlove.scale.setScalar(1.05);
                     }
                 } else {
                     // ATTACKER (or SPECTATOR) FIRST-PERSON POV:
-                    // Defender stands in front of me; my chosen arm punches in slow-mo while Defender moves their face toward dodgeSign!
+                    // Defender stands in front of me; my chosen arm punches in slow-mo while Defender ducks or sways toward dodgeSign!
                     const baseZ = dState.povRole === 'spectator' ? 2.46 : 2.18;
                     const camLungeZ = baseZ - Math.max(0, reach) * 0.36;
                     dCamera.position.set(atkSign * 0.06 * Math.max(0, reach) + shakeX, 2.22 + shakeY, camLungeZ);
@@ -5955,31 +5983,52 @@
 
                     if (oppRoot && oppChar) {
                         const postHitU = (dState.hit && t >= imp) ? Math.min(1, (t - imp) / 0.32) : 0;
-                        const bodyShiftX = dodgeSign * 0.42 * weaveU + (dState.hit ? dodgeSign * 0.12 * postHitU : 0);
-                        const bodyDuckY = (!dState.hit ? -0.09 * weaveU : 0);
-                        const bodyRecoilZ = -0.45 - (dState.hit ? 0.38 * Math.sin(postHitU * Math.PI * 0.85) : 0);
+                        const hitRecoilArc = dState.hit ? 0.38 * Math.sin(postHitU * Math.PI * 0.85) : 0;
 
-                        oppRoot.position.set(bodyShiftX, 0.90 + bodyDuckY, bodyRecoilZ);
-                        oppRoot.rotation.set(
-                            dState.hit ? -0.26 * postHitU : 0.06 * weaveU,
-                            dodgeSign * 0.16 * weaveU,
-                            -dodgeSign * 0.18 * weaveU - (dState.hit ? dodgeSign * 0.22 * postHitU : 0)
-                        );
+                        let bodyShiftX = 0;
+                        if (isDuck) {
+                            // Boxing diagonal-down ducking toward dodgeSign
+                            bodyShiftX = dodgeSign * 0.64 * weaveU + (dState.hit ? dodgeSign * 0.12 * postHitU : 0);
+                            const bodyDuckY = (dState.hit ? -0.18 : -0.48) * weaveU;
+                            const bodyZ = -0.45 + (dState.hit ? 0.04 * weaveU - hitRecoilArc : 0.14 * weaveU);
+                            oppRoot.position.set(bodyShiftX, 0.90 + bodyDuckY, bodyZ);
+                            oppRoot.rotation.set(
+                                dState.hit ? 0.16 * weaveU - 0.34 * postHitU : 0.44 * weaveU,
+                                -dodgeSign * 0.34 * weaveU,
+                                -dodgeSign * 0.34 * weaveU - (dState.hit ? dodgeSign * 0.22 * postHitU : 0)
+                            );
+                            oppChar.headGroup.position.set(dodgeSign * 0.14 * weaveU, 1.30 - 0.10 * weaveU, 0.06 * weaveU);
+                            oppChar.headGroup.rotation.set(
+                                dState.hit ? -0.42 * postHitU : 0.24 * weaveU,
+                                dodgeSign * 0.22 * weaveU - (dState.hit ? dodgeSign * 0.45 * postHitU : 0),
+                                -dodgeSign * 0.24 * weaveU
+                            );
+                            oppChar.leftLeg.rotation.set(0.28 * weaveU, 0, -0.09);
+                            oppChar.rightLeg.rotation.set(0.28 * weaveU, 0, 0.09);
+                        } else {
+                            // Boxing diagonal-backward sway toward dodgeSign
+                            bodyShiftX = dodgeSign * 0.56 * weaveU + (dState.hit ? dodgeSign * 0.12 * postHitU : 0);
+                            const bodyDuckY = (dState.hit ? -0.06 : -0.14) * weaveU;
+                            const bodyZ = -0.45 - (dState.hit ? 0.18 * weaveU + hitRecoilArc : 0.54 * weaveU);
+                            oppRoot.position.set(bodyShiftX, 0.90 + bodyDuckY, bodyZ);
+                            oppRoot.rotation.set(
+                                dState.hit ? -0.16 * weaveU - 0.30 * postHitU : -0.46 * weaveU,
+                                dodgeSign * 0.36 * weaveU,
+                                -dodgeSign * 0.28 * weaveU - (dState.hit ? dodgeSign * 0.22 * postHitU : 0)
+                            );
+                            oppChar.headGroup.position.set(dodgeSign * 0.14 * weaveU, 1.30 - 0.04 * weaveU, -0.14 * weaveU);
+                            oppChar.headGroup.rotation.set(
+                                dState.hit ? -0.42 * postHitU : -0.18 * weaveU,
+                                dodgeSign * 0.24 * weaveU - (dState.hit ? dodgeSign * 0.45 * postHitU : 0),
+                                -dodgeSign * 0.22 * weaveU
+                            );
+                            oppChar.leftLeg.rotation.set(-0.14 * weaveU, 0, -0.09);
+                            oppChar.rightLeg.rotation.set(-0.14 * weaveU, 0, 0.09);
+                        }
+                        dState.oppHeadOffsetX = bodyShiftX + dodgeSign * 0.14 * weaveU;
 
-                        // Explicit face/head movement toward chosen dodge direction!
-                        oppChar.headGroup.position.set(dodgeSign * 0.11 * weaveU, 1.30, 0);
-                        oppChar.headGroup.rotation.set(
-                            dState.hit ? -0.42 * postHitU : 0.04 * weaveU,
-                            dodgeSign * 0.24 * weaveU - (dState.hit ? dodgeSign * 0.45 * postHitU : 0),
-                            -dodgeSign * 0.22 * weaveU
-                        );
-                        dState.oppHeadOffsetX = bodyShiftX + dodgeSign * 0.11 * weaveU;
-
-                        // Defender guard arms shift with dodge
-                        oppChar.leftArm.position.set(-0.56, 0.76, 0.14);
-                        oppChar.rightArm.position.set(0.56, 0.76, 0.14);
-                        oppChar.leftArm.rotation.set(-2.05 + postHitU * 0.8, 0.25, 0.35 + postHitU * 0.5);
-                        oppChar.rightArm.rotation.set(-2.05 + postHitU * 0.8, -0.25, -0.35 - postHitU * 0.5);
+                        // Keep defender's gloves tucked tight in peek-a-boo boxing guard
+                        applyOpponentBoxingGuard(oppChar, true, 0, postHitU);
                     }
                 }
             } else if (dState.mode === 'coin_toss') {
@@ -6079,6 +6128,7 @@
                 preChoice: dState.preChoice,
                 attackDir: dState.attackDir,
                 dodgeDir: dState.dodgeDir,
+                dodgeStyle: dState.dodgeStyle,
                 hit: dState.hit,
                 coinResult: dState.coinResult,
                 coinPeakY: Number(dState.coinPeakY.toFixed(2)),
