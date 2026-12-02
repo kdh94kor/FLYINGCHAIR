@@ -7,7 +7,7 @@ const PlayerState = {
         SWIMMING: 'swimming',         // 수영 중 (물속에 빠짐)
         WALKING: 'walking',           // 복귀 중 (물에서 나와 의자로 걷는 중)
         DEAD_SHARK: 'dead',           // 상어에게 물림 (30초 심해 침수 기절)
-        DEAD_GATOR: 'dead-gator',     // 악어 떼에게 물림 (15초 수영장 기절)
+        DEAD_GATOR: 'dead-gator',     // 악어 떼에게 물림 (15초 바다 기절)
         SNATCHED_GULL: 'snatched',    // 부산갈매기에게 납치됨 (1분 상공 기절/채팅불가)
         DEAD_MISSILE: 'dead-missile', // 미사일 피격 (30초 의자 반전 기절)
         DEAD_BOMB: 'dead-bomb',       // 폭탄 폭발 피격 (10초 그을림/머리 삐죽 기절)
@@ -77,7 +77,7 @@ const PlayerState = {
         return this._toStatus(p) === this.STATUS.DEAD_SHARK;
     },
 
-    // 악어 떼에게 물려 수영장에 갇혀 있는가?
+    // 악어 떼에게 물려 바다에 갇혀 있는가?
     isBittenByGator(p) {
         return this._toStatus(p) === this.STATUS.DEAD_GATOR;
     },
