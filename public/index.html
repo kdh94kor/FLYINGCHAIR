@@ -2715,6 +2715,29 @@
         </div>
     </div>
 
+    <!-- Reflected / Bounced Bomb Wire Pick Modal (Counter actor chooses safe wire) -->
+    <div id="modal-bomb-wire-pick" class="modal-overlay hidden">
+        <div class="modal bomb-modal">
+            <h2 id="bomb-wire-pick-title">🪞 반사 폭탄 해제선 지정!</h2>
+            <p id="bomb-wire-pick-desc" style="font-size:0.88rem; color:#ddd; margin-bottom:10px; text-align:center;">
+                상대방에게 되돌아간 폭탄의 <strong>살아남는 해제선</strong>을 골라주세요!
+            </p>
+            <div id="bomb-wire-pick-timer" style="font-size:0.9rem; font-weight:700; color:#fbbf24; text-align:center; margin-bottom:12px;">
+                ⏱️ 남은 시간: 8초 (미선택 시 랜덤 지정)
+            </div>
+            <div class="bomb-wire-pick-grid">
+                <button type="button" id="bomb-reflect-pick-red" class="bomb-wire-pick-btn red" onclick="submitReflectedBombWire('red')">
+                    <span class="wire-bar"></span>
+                    <span>🔴 빨간선 해제</span>
+                </button>
+                <button type="button" id="bomb-reflect-pick-blue" class="bomb-wire-pick-btn blue" onclick="submitReflectedBombWire('blue')">
+                    <span class="wire-bar"></span>
+                    <span>🔵 파란선 해제</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Bomb Defuse Modal (Animated Two-Handed Nippers + Wire Cut) -->
     <div id="modal-bomb-defuse" class="modal-overlay hidden">
         <div class="modal bomb-modal">
@@ -3428,6 +3451,11 @@
                 sysChat('🐙 해루질 미니게임 중에는 뒤로갈 수 없습니다!');
                 return;
             }
+            if (isModalVisible('modal-bomb-wire-pick') && typeof currentBombWirePickModal === 'object' && currentBombWirePickModal) {
+                pushRoomBackGuard();
+                sysChat('💣 반사 폭탄 해제선을 선택 중에는 뒤로갈 수 없습니다!');
+                return;
+            }
 
             // 2. Spectator / setup / selection modals close only themselves and restore guard
             if (isModalVisible('modal-duel-arena')) {
@@ -3782,6 +3810,8 @@
             document.getElementById('modal-word-add').classList.add('hidden');
             document.getElementById('modal-word-change').classList.add('hidden');
             document.getElementById('modal-bomb-setup').classList.add('hidden');
+            const wirePickModal = document.getElementById('modal-bomb-wire-pick');
+            if (wirePickModal) wirePickModal.classList.add('hidden');
             document.getElementById('modal-bomb-defuse').classList.add('hidden');
             const saltModal = document.getElementById('modal-salt-farm');
             if (saltModal) saltModal.classList.add('hidden');
@@ -3819,6 +3849,23 @@
                         delete activeBombs[bId];
                         if (typeof currentBombModal === 'object' && currentBombModal && currentBombModal.bombId === bId) {
                             closeBombDefuseModal();
+                        }
+                    }
+                });
+            }
+            if (typeof pendingBombWirePicks === 'object' && pendingBombWirePicks) {
+                Object.keys(pendingBombWirePicks).forEach(pId => {
+                    const p = pendingBombWirePicks[pId];
+                    if (!p) return;
+                    if (p.chooserId === actualId || p.chooserId === guestId) {
+                        if (typeof resolveBombWirePickOnHost === 'function') {
+                            resolveBombWirePickOnHost(pId, null, null, true);
+                        }
+                    } else if (p.targetId === actualId || p.targetId === guestId) {
+                        if (p.timeoutId) clearTimeout(p.timeoutId);
+                        delete pendingBombWirePicks[pId];
+                        if (typeof currentBombWirePickModal === 'object' && currentBombWirePickModal && currentBombWirePickModal.pickId === pId) {
+                            closeBombWirePickModal();
                         }
                     }
                 });
@@ -4181,6 +4228,11 @@
                         const ed = data.payload.extraData || {};
                         resolveBombChoice(ed.bombId, guestId, ed.chosenWire, false);
                     }
+                } else if (data.payload && data.payload.item === 'bomb_pick_wire') {
+                    if (typeof resolveBombWirePickOnHost === 'function') {
+                        const ed = data.payload.extraData || {};
+                        resolveBombWirePickOnHost(ed.pickId, guestId, ed.safeWire, false);
+                    }
                 } else if (data.payload && data.payload.item === 'salt_progress') {
                     if (typeof handleSaltProgressOnHost === 'function') {
                         const ed = data.payload.extraData || {};
@@ -4259,7 +4311,10 @@
                         }
                         const prevSalt = existing.saltFarm;
                         Object.assign(existing, inc);
-                        if (!inc.activeBomb) existing.activeBomb = null;
+                        if (!inc.activeBomb) {
+                            existing.activeBomb = null;
+                            removeFloatingHeadBomb(existing.id);
+                        }
                         if (!inc.activeDuel) existing.activeDuel = null;
                         if (!inc.activeOctopus) existing.activeOctopus = null;
                         existing.octopusBombDead = !!inc.octopusBombDead;
@@ -4285,6 +4340,15 @@
                     const bombTarget = findPlayerById(currentBombModal.targetId);
                     if (!bombTarget || !bombTarget.activeBomb || bombTarget.activeBomb.bombId !== currentBombModal.bombId || bombTarget.status === PlayerState.STATUS.DEAD_BOMB) {
                         closeBombDefuseModal();
+                    }
+                }
+                if (currentBombWirePickModal) {
+                    const pickTarget = findPlayerById(currentBombWirePickModal.targetId);
+                    const hostMatchesPick = !!(pickTarget && pickTarget.activeBomb && pickTarget.activeBomb.bombId === currentBombWirePickModal.pickId);
+                    if (hostMatchesPick) {
+                        currentBombWirePickModal.seenHostState = true;
+                    } else if (!pickTarget || pickTarget.isDisconnected || currentBombWirePickModal.seenHostState || (Date.now() - (currentBombWirePickModal.openedAt || 0) >= 1500)) {
+                        closeBombWirePickModal();
                     }
                 }
                 updateRoomUI();
@@ -6550,41 +6614,22 @@
                 const target = findPlayerById(targetId);
                 if (!target) return;
                 if (!PlayerState.canBeTargetedByBomb(target)) {
-                    if (target.stats) target.stats.bomb = (target.stats.bomb || 0) + 1;
-                    applyBombStun(target.id, 10000);
+                    removeFloatingHeadBomb(target.id);
+                    if (window.ThreeStageManager) window.ThreeStageManager.syncPlayers(state.players);
+                    broadcastPublicSysMessage(`💣 [폭탄 무효] ${target.name}님이 이탈 또는 행동 불능 상태여서 폭탄 설치가 무효화되었습니다.`);
                     if (currentMode === MODE_HOST) broadcastState();
                     return;
                 }
-                const BOMB_DURATION_MS = 20000;
-                const bombId = 'bomb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
-                const expiresAt = Date.now() + BOMB_DURATION_MS;
-                const secretSafeWire = (extraData && extraData.reflectedFromId)
-                    ? (Math.random() < 0.5 ? 'red' : 'blue')
-                    : extraData.safeWire;
-                target.activeBomb = { bombId, senderId: effectiveSenderId, expiresAt };
-                const timeoutId = setTimeout(() => {
-                    resolveBombChoice(bombId, target.id, null, true);
-                }, BOMB_DURATION_MS);
-                let botTimerId = null;
-                if (target.isBot) {
-                    botTimerId = setTimeout(() => {
-                        if (state.room.status !== 'playing') return;
-                        const botWire = Math.random() < 0.5 ? 'red' : 'blue';
-                        resolveBombChoice(bombId, target.id, botWire, false);
-                    }, 1300 + Math.floor(Math.random() * 700));
+                const counterChooserId = (extraData && extraData.reflectedFromId)
+                    ? extraData.reflectedFromId
+                    : ((extraData && extraData.redirectedFromId && target.id === actualSenderId) ? extraData.redirectedFromId : null);
+                if (counterChooserId) {
+                    const counterKind = (extraData && extraData.reflectedFromId) ? 'reflect' : 'scapegoat';
+                    startReflectedBombWirePickOnHost(counterChooserId, target.id, counterKind);
+                    return;
                 }
-                activeBombs[bombId] = {
-                    bombId,
-                    senderId: effectiveSenderId,
-                    targetId: target.id,
-                    safeWire: secretSafeWire,
-                    expiresAt,
-                    resolved: false,
-                    timeoutId,
-                    botTimerId
-                };
-                extraData = { bombId, expiresAt, durationMs: BOMB_DURATION_MS, isReflected: !!(extraData && extraData.isReflected) };
-                if (currentMode === MODE_HOST) broadcastState();
+                launchActiveBombOnHost(effectiveSenderId, target.id, extraData.safeWire, !!(extraData && extraData.isReflected));
+                return;
             } else if (item === 'call_shark' || item === 'call_gator' || item === 'call_gull') {
                 const animal = item.replace('call_', '');
                 if (!state.room.waitingAnimals) state.room.waitingAnimals = [];
@@ -6709,6 +6754,10 @@
             }
             if (item === 'bomb_result' && extraData) {
                 if (typeof handleBombResult === 'function') handleBombResult(extraData);
+                return;
+            }
+            if (item === 'bomb_wire_pick_prompt' && extraData) {
+                if (typeof handleBombWirePickPrompt === 'function') handleBombWirePickPrompt(extraData);
                 return;
             }
             if (item === 'salt_abduct') {
@@ -6922,6 +6971,9 @@
         let bombCountdownInterval = null;
         let bombAnimRaf = null;
         let bombFallbackTimer = null;
+        const pendingBombWirePicks = {};
+        let currentBombWirePickModal = null;
+        let bombWirePickInterval = null;
 
         function clearAllActiveBombs() {
             Object.keys(activeBombs).forEach(bId => {
@@ -6932,6 +6984,11 @@
                 }
                 delete activeBombs[bId];
             });
+            Object.keys(pendingBombWirePicks).forEach(pId => {
+                const p = pendingBombWirePicks[pId];
+                if (p && p.timeoutId) clearTimeout(p.timeoutId);
+                delete pendingBombWirePicks[pId];
+            });
             if (Array.isArray(state.players)) {
                 state.players.forEach(p => {
                     if (p.activeBomb) p.activeBomb = null;
@@ -6939,6 +6996,7 @@
                 });
             }
             closeBombSetupModal();
+            closeBombWirePickModal();
             closeBombDefuseModal();
         }
 
@@ -7039,6 +7097,213 @@
             if (pendingItemUse && pendingItemUse.item === 'bomb_defuse') {
                 pendingItemUse = null;
             }
+        }
+
+        function launchActiveBombOnHost(senderId, targetId, safeWire, isReflected = false) {
+            if (currentMode !== MODE_HOST && currentMode !== MODE_BOT) return;
+            const target = findPlayerById(targetId);
+            if (!target || target.isDisconnected || !state.room || state.room.status !== 'playing') return;
+            if (!PlayerState.canBeTargetedByBomb(target)) {
+                removeFloatingHeadBomb(target.id);
+                if (window.ThreeStageManager) window.ThreeStageManager.syncPlayers(state.players);
+                broadcastPublicSysMessage(`💣 [폭탄 무효] ${target.name}님이 이탈 또는 행동 불능 상태여서 폭탄 설치가 무효화되었습니다.`);
+                if (currentMode === MODE_HOST) broadcastState();
+                return;
+            }
+            const finalSafeWire = (safeWire === 'red' || safeWire === 'blue')
+                ? safeWire
+                : (Math.random() < 0.5 ? 'red' : 'blue');
+            const BOMB_DURATION_MS = 20000;
+            const bombId = 'bomb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+            const expiresAt = Date.now() + BOMB_DURATION_MS;
+            target.activeBomb = { bombId, senderId, expiresAt };
+            const timeoutId = setTimeout(() => {
+                resolveBombChoice(bombId, target.id, null, true);
+            }, BOMB_DURATION_MS);
+            let botTimerId = null;
+            if (target.isBot) {
+                botTimerId = setTimeout(() => {
+                    if (!state.room || state.room.status !== 'playing') return;
+                    const botWire = Math.random() < 0.5 ? 'red' : 'blue';
+                    resolveBombChoice(bombId, target.id, botWire, false);
+                }, 1300 + Math.floor(Math.random() * 700));
+            }
+            activeBombs[bombId] = {
+                bombId,
+                senderId,
+                targetId: target.id,
+                safeWire: finalSafeWire,
+                expiresAt,
+                resolved: false,
+                timeoutId,
+                botTimerId
+            };
+            const bombExtra = { bombId, expiresAt, durationMs: BOMB_DURATION_MS, isReflected: !!isReflected };
+            if (currentMode === MODE_HOST) {
+                broadcastState();
+                broadcast({ type: 'EVENT_ITEM', payload: { senderId, senderIsBot: false, item: 'bomb_defuse', targetId: target.id, extraData: bombExtra } });
+            }
+            playItemEvent(senderId, 'bomb_defuse', target.id, bombExtra);
+        }
+
+        function startReflectedBombWirePickOnHost(chooserId, victimId, counterKind = 'reflect') {
+            if (currentMode !== MODE_HOST && currentMode !== MODE_BOT) return;
+            const chooser = findPlayerById(chooserId);
+            const victim = findPlayerById(victimId);
+            if (!victim || victim.isDisconnected) return;
+            if (!chooser || chooser.isDisconnected || chooser.isBot) {
+                const autoWire = Math.random() < 0.5 ? 'red' : 'blue';
+                launchActiveBombOnHost(chooser ? chooser.id : victim.id, victim.id, autoWire, true);
+                return;
+            }
+            const pickId = 'bpick-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+            const WIRE_PICK_MS = 8000;
+            const expiresAt = Date.now() + WIRE_PICK_MS;
+            victim.activeBomb = { bombId: pickId, senderId: chooser.id, expiresAt, pickingWire: true };
+            const timeoutId = setTimeout(() => {
+                resolveBombWirePickOnHost(pickId, null, null, true);
+            }, WIRE_PICK_MS);
+            pendingBombWirePicks[pickId] = {
+                pickId,
+                chooserId: chooser.id,
+                targetId: victim.id,
+                counterKind,
+                resolved: false,
+                timeoutId
+            };
+            const promptExtra = {
+                pickId,
+                chooserId: chooser.id,
+                targetId: victim.id,
+                targetName: victim.name,
+                counterKind,
+                durationMs: WIRE_PICK_MS
+            };
+            if (currentMode === MODE_HOST) {
+                broadcastState();
+                broadcast({ type: 'EVENT_ITEM', payload: { senderId: chooser.id, item: 'bomb_wire_pick_prompt', targetId: victim.id, extraData: promptExtra } });
+            }
+            playItemEvent(chooser.id, 'bomb_wire_pick_prompt', victim.id, promptExtra);
+        }
+
+        function resolveBombWirePickOnHost(pickId, actorId, safeWire, timedOut = false) {
+            if (currentMode !== MODE_HOST && currentMode !== MODE_BOT) return;
+            const pending = pendingBombWirePicks[pickId];
+            if (!pending || pending.resolved) return;
+
+            const chooser = findPlayerById(pending.chooserId);
+            if (!timedOut) {
+                const actor = findPlayerById(actorId);
+                if (!actor || !chooser || actor.id !== chooser.id) return;
+                if (safeWire !== 'red' && safeWire !== 'blue') return;
+            }
+
+            pending.resolved = true;
+            if (pending.timeoutId) { clearTimeout(pending.timeoutId); pending.timeoutId = null; }
+            delete pendingBombWirePicks[pickId];
+
+            const target = findPlayerById(pending.targetId);
+            if (target && target.activeBomb && target.activeBomb.bombId === pickId) {
+                target.activeBomb = null;
+            }
+            if (!target || target.isDisconnected || !state.room || state.room.status !== 'playing') {
+                if (currentMode === MODE_HOST) broadcastState();
+                return;
+            }
+
+            const finalWire = (!timedOut && (safeWire === 'red' || safeWire === 'blue'))
+                ? safeWire
+                : (Math.random() < 0.5 ? 'red' : 'blue');
+            launchActiveBombOnHost(pending.chooserId, target.id, finalWire, true);
+        }
+
+        function handleBombWirePickPrompt(cfg) {
+            if (!cfg || !cfg.pickId) return;
+            const chooser = findPlayerById(cfg.chooserId);
+            const target = findPlayerById(cfg.targetId);
+            const chooserName = chooser ? chooser.name : '상대';
+            const targetName = target ? target.name : (cfg.targetName || '상대');
+            if (target && !target.activeBomb) {
+                target.activeBomb = {
+                    bombId: cfg.pickId,
+                    senderId: cfg.chooserId,
+                    expiresAt: Date.now() + (cfg.durationMs || 8000),
+                    pickingWire: true
+                };
+            }
+            showFloatingHeadBomb(cfg.targetId);
+            if (window.ThreeStageManager) window.ThreeStageManager.syncPlayers(state.players);
+            sysChat(`💣 ${chooserName}님이 ${targetName}님에게 되돌아간 폭탄의 해제선을 지정하고 있습니다...`);
+            if (cfg.chooserId === state.myId) {
+                openBombWirePickModal(cfg);
+            }
+        }
+
+        function openBombWirePickModal(cfg) {
+            if (bombWirePickInterval) { clearInterval(bombWirePickInterval); bombWirePickInterval = null; }
+            const durationMs = cfg.durationMs || 8000;
+            currentBombWirePickModal = {
+                ...cfg,
+                expiresAt: Date.now() + durationMs,
+                openedAt: Date.now(),
+                seenHostState: false,
+                submitted: false
+            };
+
+            const target = findPlayerById(cfg.targetId);
+            const targetName = target ? target.name : (cfg.targetName || '상대');
+            const isScapegoat = cfg.counterKind === 'scapegoat';
+            const titleEl = document.getElementById('bomb-wire-pick-title');
+            const descEl = document.getElementById('bomb-wire-pick-desc');
+            const timerEl = document.getElementById('bomb-wire-pick-timer');
+            const btnRed = document.getElementById('bomb-reflect-pick-red');
+            const btnBlue = document.getElementById('bomb-reflect-pick-blue');
+
+            if (titleEl) titleEl.textContent = isScapegoat ? '🪃 떠넘긴 폭탄 해제선 지정!' : '🪞 반사 폭탄 해제선 지정!';
+            if (descEl) descEl.innerHTML = `${escapeHtmlText(targetName)}님에게 되돌아간 폭탄의 <strong>살아남는 해제선</strong>을 골라주세요!`;
+            if (btnRed) btnRed.disabled = false;
+            if (btnBlue) btnBlue.disabled = false;
+
+            const updateWirePickTimer = () => {
+                if (!currentBombWirePickModal || currentBombWirePickModal.pickId !== cfg.pickId) return;
+                const remSec = Math.max(0, Math.ceil((currentBombWirePickModal.expiresAt - Date.now()) / 1000));
+                if (timerEl) timerEl.textContent = `⏱️ 남은 시간: ${remSec}초 (미선택 시 랜덤 지정)`;
+            };
+            updateWirePickTimer();
+            bombWirePickInterval = setInterval(updateWirePickTimer, 250);
+
+            const modal = document.getElementById('modal-bomb-wire-pick');
+            if (modal) modal.classList.remove('hidden');
+            pushRoomBackGuard();
+        }
+
+        function submitReflectedBombWire(wire) {
+            if (!currentBombWirePickModal || currentBombWirePickModal.submitted) return;
+            if (wire !== 'red' && wire !== 'blue') return;
+            currentBombWirePickModal.submitted = true;
+            const pickId = currentBombWirePickModal.pickId;
+            const btnRed = document.getElementById('bomb-reflect-pick-red');
+            const btnBlue = document.getElementById('bomb-reflect-pick-blue');
+            if (btnRed) btnRed.disabled = true;
+            if (btnBlue) btnBlue.disabled = true;
+            closeBombWirePickModal();
+
+            if (currentMode === MODE_HOST || currentMode === MODE_BOT) {
+                resolveBombWirePickOnHost(pickId, state.myId, wire, false);
+            } else {
+                socket.emit('SEND_TO_HOST', {
+                    roomCode,
+                    type: 'USE_ITEM',
+                    payload: { item: 'bomb_pick_wire', index: -1, targetId: null, extraData: { pickId, safeWire: wire } }
+                });
+            }
+        }
+
+        function closeBombWirePickModal() {
+            if (bombWirePickInterval) { clearInterval(bombWirePickInterval); bombWirePickInterval = null; }
+            currentBombWirePickModal = null;
+            const modal = document.getElementById('modal-bomb-wire-pick');
+            if (modal) modal.classList.add('hidden');
         }
 
         function resetBombSvgVisuals() {
@@ -12707,6 +12972,7 @@
         window.submitWords = submitWords;
         window.closeTargetModal = closeTargetModal;
         window.selectBombSafeWire = selectBombSafeWire;
+        window.submitReflectedBombWire = submitReflectedBombWire;
         window.closeBombSetupModal = closeBombSetupModal;
         window.submitBombWireCut = submitBombWireCut;
         window.closeBombDefuseModal = closeBombDefuseModal;

@@ -2983,7 +2983,9 @@
             : (Math.random() < 0.5);
         if (hasSeaweed && slot.avatarMeshes && slot.avatarMeshes.headGroup) {
             const seaweed = buildHeadSeaweed3D();
-            seaweed.position.set(0.06, slot.avatarMeshes.isAlien ? 0.56 : 0.50, 0.10);
+            const isAlien = !!slot.avatarMeshes.isAlien;
+            seaweed.position.set(isAlien ? 0.32 : 0.30, -0.10, isAlien ? 0.48 : 0.50);
+            if (isAlien) seaweed.scale.set(1.06, 1.08, 0.98);
             slot.avatarMeshes.headGroup.add(seaweed);
             slot.headSeaweedGroup = seaweed;
         }
@@ -3009,7 +3011,7 @@
                         slot.avatarMeshes.rightLeg.rotation.x = -Math.sin(time * 10.0) * 0.35;
                     }
                     if (slot.headSeaweedGroup) {
-                        slot.headSeaweedGroup.rotation.z = Math.sin(time * 6.5) * 0.08;
+                        slot.headSeaweedGroup.rotation.z = Math.sin(time * 6.5) * 0.02;
                     }
                     if (el >= 2.2) {
                         slot.wetDripUntil = Math.max(slot.wetDripUntil || 0, time + 0.5);
@@ -3031,7 +3033,7 @@
                         slot.avatarMeshes.rightLeg.rotation.x = Math.sin(time * 9.0) * 0.55;
                     }
                     if (slot.headSeaweedGroup) {
-                        slot.headSeaweedGroup.rotation.z = Math.sin(time * 7.5) * 0.07;
+                        slot.headSeaweedGroup.rotation.z = Math.sin(time * 7.5) * 0.018;
                     }
                     slot.wetDripUntil = Math.max(slot.wetDripUntil || 0, time + 0.5);
                 } else {
@@ -3090,33 +3092,33 @@
                 } else if (el < 0.65) {
                     const p = smoothstep(0.25, 0.65, el);
                     m.rightArm.rotation.set(
-                        THREE.MathUtils.lerp(-Math.PI / 3.5, -2.72, p),
+                        THREE.MathUtils.lerp(-Math.PI / 3.5, -2.36, p),
                         0,
-                        THREE.MathUtils.lerp(0, -0.42, p)
+                        THREE.MathUtils.lerp(0, -0.43, p)
                     );
-                    if (m.headGroup) m.headGroup.rotation.set(0.03 * p, 0, -0.04 * p);
-                } else if (el < 0.88) {
-                    const p = smoothstep(0.65, 0.88, el);
+                    if (m.headGroup) m.headGroup.rotation.set(0.02 * p, 0, 0.04 * p);
+                } else if (el < 0.90) {
+                    const p = smoothstep(0.65, 0.90, el);
                     m.rightArm.rotation.set(
-                        THREE.MathUtils.lerp(-2.72, -3.08, p),
+                        THREE.MathUtils.lerp(-2.36, -2.95, p),
                         0,
-                        THREE.MathUtils.lerp(-0.42, -0.18, p)
+                        THREE.MathUtils.lerp(-0.43, -0.08, p)
                     );
-                    if (m.headGroup) m.headGroup.rotation.set(0.04, 0, -0.04 * (1 - p));
-                } else if (el < 1.12) {
-                    const p = smoothstep(0.88, 1.12, el);
+                    if (m.headGroup) m.headGroup.rotation.set(0.02 * (1 - p), 0, 0.04 * (1 - p));
+                } else if (el < 1.14) {
+                    const p = smoothstep(0.90, 1.14, el);
                     m.rightArm.rotation.set(
-                        THREE.MathUtils.lerp(-3.08, -3.85, p),
+                        THREE.MathUtils.lerp(-2.95, -3.85, p),
                         0,
-                        THREE.MathUtils.lerp(-0.18, 0.12, p)
+                        THREE.MathUtils.lerp(-0.08, 0.14, p)
                     );
-                    if (m.headGroup) m.headGroup.rotation.set(THREE.MathUtils.lerp(0.04, 0, p), 0, 0);
-                } else if (el < 1.58) {
-                    const p = smoothstep(1.12, 1.58, el);
+                    if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
+                } else if (el < 1.60) {
+                    const p = smoothstep(1.14, 1.60, el);
                     m.rightArm.rotation.set(
                         THREE.MathUtils.lerp(-3.85, -Math.PI / 3.5, p),
                         0,
-                        THREE.MathUtils.lerp(0.12, 0, p)
+                        THREE.MathUtils.lerp(0.14, 0, p)
                     );
                     if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
                 }
@@ -3124,14 +3126,15 @@
                 // Trigger grab & toss independently of pose branches so frame skips never leave seaweed stuck
                 if (el >= 0.65 && !slot.currentAnim.grabbed) {
                     slot.currentAnim.grabbed = true;
-                    if (el < 1.00 && slot.headSeaweedGroup) {
+                    if (el < 1.02 && slot.headSeaweedGroup) {
                         if (slot.headSeaweedGroup.parent) slot.headSeaweedGroup.parent.remove(slot.headSeaweedGroup);
-                        slot.headSeaweedGroup.position.set(0, -0.74, 0.04);
-                        slot.headSeaweedGroup.rotation.set(0, 0, 0);
+                        slot.headSeaweedGroup.scale.set(1, 1, 1);
+                        slot.headSeaweedGroup.position.set(0, -0.72, 0.02);
+                        slot.headSeaweedGroup.rotation.set(0.35, 0, 0);
                         m.rightArm.add(slot.headSeaweedGroup);
                     }
                 }
-                if (el >= 1.00 && !slot.currentAnim.tossed) {
+                if (el >= 1.02 && !slot.currentAnim.tossed) {
                     slot.currentAnim.tossed = true;
                     if (slot.headSeaweedGroup) {
                         const sw = slot.headSeaweedGroup;
@@ -3156,7 +3159,7 @@
                     }
                 }
 
-                if (el >= 1.58) {
+                if (el >= 1.60) {
                     clearSlotSeaweed(slot);
                     m.rightArm.rotation.set(-Math.PI / 3.5, 0, 0);
                     if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
@@ -3650,42 +3653,116 @@
 
     function buildHeadSeaweed3D() {
         const g = new THREE.Group();
-        const darkGreen = createMat(0x14532d, 0.22, 0.08);
-        const midGreen = createMat(0x1b4332, 0.22, 0.08);
-        const lushGreen = createMat(0x2d6a4f, 0.22, 0.08);
-
-        // Wet seaweed pad resting on crown of head
-        const crownPad = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), darkGreen);
-        crownPad.scale.set(1.25, 0.28, 1.05);
-        crownPad.position.set(0, 0.04, 0.02);
-        g.add(crownPad);
-
-        // 5 wavy wet ribbon fronds draping over forehead & right temple
-        const frondSpecs = [
-            { x: -0.14, y: 0.03, z: 0.22, len: 0.52, w: 0.11, rx: 0.38, rz: 0.22, mat: midGreen },
-            { x: 0.02, y: 0.04, z: 0.25, len: 0.58, w: 0.12, rx: 0.42, rz: -0.10, mat: darkGreen },
-            { x: 0.17, y: 0.02, z: 0.20, len: 0.50, w: 0.10, rx: 0.34, rz: -0.28, mat: lushGreen },
-            { x: 0.26, y: 0.00, z: 0.05, len: 0.46, w: 0.095, rx: 0.14, rz: -0.52, mat: midGreen },
-            { x: -0.22, y: 0.01, z: 0.10, len: 0.42, w: 0.09, rx: 0.20, rz: 0.42, mat: lushGreen }
-        ];
-        frondSpecs.forEach((spec, idx) => {
-            const frond = new THREE.Group();
-            frond.position.set(spec.x, spec.y, spec.z);
-            frond.rotation.set(spec.rx, 0, spec.rz);
-
-            const seg1 = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.len * 0.55, 0.028), spec.mat);
-            seg1.position.set(0, -spec.len * 0.27, 0);
-            seg1.rotation.z = idx % 2 === 0 ? 0.14 : -0.14;
-            frond.add(seg1);
-
-            const seg2 = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.82, spec.len * 0.48, 0.024), spec.mat);
-            seg2.position.set(idx % 2 === 0 ? -0.035 : 0.035, -spec.len * 0.72, 0.025);
-            seg2.rotation.z = idx % 2 === 0 ? -0.22 : 0.22;
-            seg2.rotation.x = -0.16;
-            frond.add(seg2);
-
-            g.add(frond);
+        const makeWetKelpMat = (hex) => new THREE.MeshStandardMaterial({
+            color: hex,
+            roughness: 0.16,
+            metalness: 0.12,
+            side: THREE.DoubleSide
         });
+        const deepKelpMat = makeWetKelpMat(0x0f3d23);
+        const darkKelpMat = makeWetKelpMat(0x14532d);
+        const midKelpMat = makeWetKelpMat(0x1b4332);
+
+        // Local origin (0, 0, 0) sits at right-cheek grab anchor (0.30, -0.10, 0.50) in headGroup space
+        const headCenterLocal = new THREE.Vector3(-0.30, 0.10, -0.50);
+        const tmpTangent = new THREE.Vector3();
+        const tmpNormal = new THREE.Vector3();
+        const tmpBinorm = new THREE.Vector3();
+
+        function buildSeaweedRibbonGeo(rawPts, segments, baseWidth, waveAmp, waveFreq) {
+            const curve = new THREE.CatmullRomCurve3(
+                rawPts.map(pt => new THREE.Vector3(pt[0] - 0.30, pt[1] + 0.10, pt[2] - 0.50))
+            );
+            const positions = [];
+            const indices = [];
+
+            for (let i = 0; i <= segments; i++) {
+                const t = i / segments;
+                const p = curve.getPoint(t);
+                curve.getTangent(t, tmpTangent).normalize();
+                tmpNormal.subVectors(p, headCenterLocal).normalize();
+                tmpBinorm.crossVectors(tmpTangent, tmpNormal).normalize();
+                if (tmpBinorm.lengthSq() < 1e-5) tmpBinorm.set(1, 0, 0);
+
+                const w = baseWidth * (0.38 + 0.72 * Math.sin(t * Math.PI)) * (1 + 0.26 * Math.sin(t * Math.PI * waveFreq));
+                const ruffle = waveAmp * Math.sin(t * Math.PI * waveFreq * 1.4);
+
+                const lx = p.x - tmpBinorm.x * w * 0.5 + tmpNormal.x * ruffle;
+                const ly = p.y - tmpBinorm.y * w * 0.5 + tmpNormal.y * ruffle;
+                const lz = p.z - tmpBinorm.z * w * 0.5 + tmpNormal.z * ruffle;
+
+                const rx = p.x + tmpBinorm.x * w * 0.5 - tmpNormal.x * ruffle;
+                const ry = p.y + tmpBinorm.y * w * 0.5 - tmpNormal.y * ruffle;
+                const rz = p.z + tmpBinorm.z * w * 0.5 - tmpNormal.z * ruffle;
+
+                positions.push(lx, ly, lz, rx, ry, rz);
+            }
+
+            for (let i = 0; i < segments; i++) {
+                const a = i * 2;
+                const b = a + 1;
+                const c = a + 2;
+                const d = a + 3;
+                indices.push(a, b, c, b, d, c);
+            }
+
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geo.setIndex(indices);
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        // 1. Main broad wet strand: scalp -> right brow -> right cheek -> dangling below jawline
+        const mainStrand = new THREE.Mesh(
+            buildSeaweedRibbonGeo(
+                [
+                    [0.12, 0.51, 0.30],
+                    [0.25, 0.36, 0.43],
+                    [0.35, 0.12, 0.48],
+                    [0.33, -0.11, 0.50],
+                    [0.27, -0.35, 0.45],
+                    [0.24, -0.50, 0.41]
+                ],
+                20, 0.088, 0.014, 5
+            ),
+            darkKelpMat
+        );
+        g.add(mainStrand);
+
+        // 2. Second long front-cheek strand: upper forehead -> inner cheek -> trailing past chin
+        const innerStrand = new THREE.Mesh(
+            buildSeaweedRibbonGeo(
+                [
+                    [0.03, 0.49, 0.36],
+                    [0.17, 0.30, 0.50],
+                    [0.24, 0.05, 0.56],
+                    [0.25, -0.16, 0.53],
+                    [0.20, -0.40, 0.46],
+                    [0.17, -0.54, 0.42]
+                ],
+                20, 0.068, 0.012, 6
+            ),
+            deepKelpMat
+        );
+        g.add(innerStrand);
+
+        // 3. Third narrow outer-temple strand: crown-side -> outer temple -> side cheek -> jaw
+        const outerStrand = new THREE.Mesh(
+            buildSeaweedRibbonGeo(
+                [
+                    [0.24, 0.46, 0.31],
+                    [0.42, 0.24, 0.37],
+                    [0.48, -0.02, 0.37],
+                    [0.43, -0.24, 0.37],
+                    [0.38, -0.42, 0.34]
+                ],
+                16, 0.052, 0.010, 5
+            ),
+            midKelpMat
+        );
+        g.add(outerStrand);
+
         return g;
     }
 
