@@ -30,11 +30,13 @@
     let gatorEntity = null;
     let gullEntity = null;
     const activeParticles = [];
+    const activeTossedProps = [];
     const activeMissiles = [];
     const activeSaltAnims = [];
     let sharedSmokeGeo = null;
     let sharedEmberGeo = null;
     let sharedSparkGeo = null;
+    let sharedWaterDropGeo = null;
 
     let clock = null;
     let resizeObserver = null;
@@ -679,6 +681,7 @@
     // ─────────────────────────────────────────────────────────────
     function disposeSlot(slot) {
         if (!slot) return;
+        clearSlotWetEffects(slot);
         if (slot.bubbleTimeout) clearTimeout(slot.bubbleTimeout);
         if (sharkEntity && sharkEntity.activeAttackAnim && sharkEntity.activeAttackAnim.targetSlot === slot) {
             sharkEntity.activeAttackAnim = null;
@@ -797,7 +800,10 @@
             player: null,
             isTilted: false,
             currentAnim: null,
-            avatarMeshes: null
+            avatarMeshes: null,
+            wetDripUntil: 0,
+            lastDripTime: 0,
+            headSeaweedGroup: null
         };
     }
 
@@ -822,7 +828,10 @@
             disposeSlot(oldSlot);
         }
 
-        if (!count || count <= 0) return;
+        if (!count || count <= 0) {
+            clearActiveTossedProps();
+            return;
+        }
 
         const { chairSpacing, startX, slotZ } = getChairLayout(count);
         for (let i = 0; i < count; i++) {
@@ -856,6 +865,24 @@
         if (isAlien) head.scale.set(1.06, 1.08, 0.96);
         head.castShadow = true;
         headGroup.add(head);
+
+        // Wet water drip beads sliding down front face when returning from swimming
+        const faceDripBeads = new THREE.Group();
+        faceDripBeads.visible = false;
+        const beadGeo = new THREE.SphereGeometry(0.038, 8, 8);
+        const beadMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.9 });
+        [
+            { baseX: -0.27, baseZ: 0.56, phase: 0.0, speed: 0.95 },
+            { baseX: 0.24, baseZ: 0.57, phase: 0.37, speed: 1.1 },
+            { baseX: -0.06, baseZ: 0.58, phase: 0.68, speed: 0.85 }
+        ].forEach(cfg => {
+            const bead = new THREE.Mesh(beadGeo, beadMat);
+            bead.scale.set(0.75, 1.35, 0.55);
+            bead.position.set(cfg.baseX, 0.14, cfg.baseZ);
+            bead.userData = { ...cfg };
+            faceDripBeads.add(bead);
+        });
+        headGroup.add(faceDripBeads);
 
         // Styled Hair OR Alien Antennas (hidden when bomb-blasted)
         const normalHairGroup = new THREE.Group();
@@ -1274,6 +1301,7 @@
             isAlien: isAlien,
             head: head,
             headGroup: headGroup,
+            faceDripBeads: faceDripBeads,
             skinMat: skinMat,
             originalSkinHex: originalSkinHex,
             cheeks: cheeks,
@@ -2493,6 +2521,7 @@
                 }
                 const prevPlayer = slot.player;
                 if (!slot.avatarMeshes || !prevPlayer || prevPlayer.name !== player.name || prevPlayer.gender !== player.gender) {
+                    clearSlotWetEffects(slot);
                     if (slot.charGroup.children.length > 0) {
                         for (let k = slot.charGroup.children.length - 1; k >= 0; k--) {
                             const child = slot.charGroup.children[k];
@@ -2537,18 +2566,42 @@
             }
 
             if (player.status === 'idle') {
-                if (slot.currentAnim !== 'salt-abduct' && slot.currentAnim !== 'salt-return' && slot.currentAnim !== 'octopus-dive' && slot.currentAnim !== 'octopus-show') {
+                if (slot.currentAnim && slot.currentAnim.type === 'swim_return') {
+                    const nowT = clock ? clock.getElapsedTime() : 0;
                     resetSlotToSeat(slot);
+                    slot.wetDripUntil = Math.max(slot.wetDripUntil || 0, nowT + 3.8);
+                    if (slot.headSeaweedGroup) {
+                        triggerSeatedSeaweedToss(slot);
+                    }
+                } else if (slot.currentAnim !== 'salt-abduct' && slot.currentAnim !== 'salt-return' && slot.currentAnim !== 'octopus-dive' && slot.currentAnim !== 'octopus-show' && !(slot.currentAnim && slot.currentAnim.type === 'seaweed_toss')) {
+                    resetSlotToSeat(slot);
+                    if (slot.headSeaweedGroup) {
+                        clearSlotSeaweed(slot);
+                    }
                 }
-            } else if (!slot.currentAnim) {
-                applyStatusToSlot(slot, player.status);
+            } else {
+                if (slot.currentAnim && slot.currentAnim.type === 'seaweed_toss' && !isWetReturnStatus(player.status)) {
+                    clearSlotWetEffects(slot);
+                    slot.currentAnim = null;
+                }
+                if (!slot.currentAnim) {
+                    applyStatusToSlot(slot, player.status);
+                }
             }
         });
+    }
+
+    function isWetReturnStatus(status) {
+        return status === 'idle' || status === 'swimming' || status === 'walking';
     }
 
     function applyStatusToSlot(slot, status) {
         const { hinge, charGroup } = slot;
         if (!charGroup) return;
+
+        if (!isWetReturnStatus(status)) {
+            clearSlotWetEffects(slot);
+        }
 
         const m = slot.avatarMeshes;
         const setNormalSkinAndHair = () => {
@@ -2655,6 +2708,7 @@
         slot.isTilted = false;
         slot.hinge.rotation.x = 0;
         slot.charGroup.visible = true;
+        slot.charGroup.rotation.order = 'XYZ';
         slot.charGroup.position.set(slot.x, 2.4, slot.z + 0.1);
         slot.charGroup.rotation.set(0, 0, 0);
         if (slot.avatarMeshes) {
@@ -2683,6 +2737,7 @@
         if (!isInitialized) return;
         const slot = chairSlots.find(s => s.player && s.player.id === playerId);
         if (!slot) return;
+        clearSlotWetEffects(slot);
         if (slot.avatarMeshes && slot.avatarMeshes.labelSprite && slot.player) {
             updateNameLabel(slot.avatarMeshes.labelSprite, slot.player.name || '플레이어', slot.player.splashCount || 0);
         }
@@ -2919,8 +2974,19 @@
     }
 
     function triggerSwimAndReturn(slot, landingPos) {
+        clearSlotWetEffects(slot);
         const swimStart = clock.getElapsedTime();
         const shoreZ = 2.4;
+
+        const hasSeaweed = typeof window.__TEST_FORCE_SEAWEED === 'boolean'
+            ? window.__TEST_FORCE_SEAWEED
+            : (Math.random() < 0.5);
+        if (hasSeaweed && slot.avatarMeshes && slot.avatarMeshes.headGroup) {
+            const seaweed = buildHeadSeaweed3D();
+            seaweed.position.set(0.06, slot.avatarMeshes.isAlien ? 0.56 : 0.50, 0.10);
+            slot.avatarMeshes.headGroup.add(seaweed);
+            slot.headSeaweedGroup = seaweed;
+        }
 
         slot.currentAnim = {
             type: 'swim_return',
@@ -2942,6 +3008,12 @@
                         slot.avatarMeshes.leftLeg.rotation.x = Math.sin(time * 10.0) * 0.35;
                         slot.avatarMeshes.rightLeg.rotation.x = -Math.sin(time * 10.0) * 0.35;
                     }
+                    if (slot.headSeaweedGroup) {
+                        slot.headSeaweedGroup.rotation.z = Math.sin(time * 6.5) * 0.08;
+                    }
+                    if (el >= 2.2) {
+                        slot.wetDripUntil = Math.max(slot.wetDripUntil || 0, time + 0.5);
+                    }
                     if (Math.random() < 0.18) {
                         createWaterSplash(curX, 0.05, curZ - 0.5, 0.28);
                     }
@@ -2958,10 +3030,137 @@
                         slot.avatarMeshes.leftLeg.rotation.x = -Math.sin(time * 9.0) * 0.55;
                         slot.avatarMeshes.rightLeg.rotation.x = Math.sin(time * 9.0) * 0.55;
                     }
+                    if (slot.headSeaweedGroup) {
+                        slot.headSeaweedGroup.rotation.z = Math.sin(time * 7.5) * 0.07;
+                    }
+                    slot.wetDripUntil = Math.max(slot.wetDripUntil || 0, time + 0.5);
                 } else {
-                    resetSlotToSeat(slot);
                     targetLookAt.x = 0;
                     targetLookAt.y = 2.9;
+                    if (slot.player && !isWetReturnStatus(slot.player.status)) {
+                        clearSlotWetEffects(slot);
+                        slot.currentAnim = null;
+                        applyStatusToSlot(slot, slot.player.status);
+                        return;
+                    }
+                    resetSlotToSeat(slot);
+                    slot.wetDripUntil = time + 3.8;
+                    if (slot.headSeaweedGroup) {
+                        triggerSeatedSeaweedToss(slot);
+                    }
+                }
+            }
+        };
+    }
+
+    function triggerSeatedSeaweedToss(slot) {
+        if (!slot || !slot.avatarMeshes || !slot.headSeaweedGroup) return;
+        const tossStart = clock.getElapsedTime();
+        slot.currentAnim = {
+            type: 'seaweed_toss',
+            startTime: tossStart,
+            grabbed: false,
+            tossed: false,
+            update: (time) => {
+                if (slot.player && !isWetReturnStatus(slot.player.status)) {
+                    clearSlotWetEffects(slot);
+                    slot.currentAnim = null;
+                    applyStatusToSlot(slot, slot.player.status);
+                    return;
+                }
+                const el = time - tossStart;
+                const m = slot.avatarMeshes;
+                if (!m) {
+                    clearSlotSeaweed(slot);
+                    slot.currentAnim = null;
+                    return;
+                }
+                slot.charGroup.visible = true;
+                slot.charGroup.rotation.order = 'XYZ';
+                slot.charGroup.position.set(slot.x, 2.4, slot.z + 0.1);
+                slot.charGroup.rotation.set(0, 0, 0);
+                m.leftLeg.rotation.set(-Math.PI / 2, 0, 0);
+                m.rightLeg.rotation.set(-Math.PI / 2, 0, 0);
+                m.leftArm.rotation.set(-Math.PI / 3.5, 0, 0);
+
+                // Strictly no-look: keep headGroup.rotation.y === 0 throughout!
+                if (el < 0.25) {
+                    m.rightArm.rotation.set(-Math.PI / 3.5, 0, 0);
+                    if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
+                } else if (el < 0.65) {
+                    const p = smoothstep(0.25, 0.65, el);
+                    m.rightArm.rotation.set(
+                        THREE.MathUtils.lerp(-Math.PI / 3.5, -2.72, p),
+                        0,
+                        THREE.MathUtils.lerp(0, -0.42, p)
+                    );
+                    if (m.headGroup) m.headGroup.rotation.set(0.03 * p, 0, -0.04 * p);
+                } else if (el < 0.88) {
+                    const p = smoothstep(0.65, 0.88, el);
+                    m.rightArm.rotation.set(
+                        THREE.MathUtils.lerp(-2.72, -3.08, p),
+                        0,
+                        THREE.MathUtils.lerp(-0.42, -0.18, p)
+                    );
+                    if (m.headGroup) m.headGroup.rotation.set(0.04, 0, -0.04 * (1 - p));
+                } else if (el < 1.12) {
+                    const p = smoothstep(0.88, 1.12, el);
+                    m.rightArm.rotation.set(
+                        THREE.MathUtils.lerp(-3.08, -3.85, p),
+                        0,
+                        THREE.MathUtils.lerp(-0.18, 0.12, p)
+                    );
+                    if (m.headGroup) m.headGroup.rotation.set(THREE.MathUtils.lerp(0.04, 0, p), 0, 0);
+                } else if (el < 1.58) {
+                    const p = smoothstep(1.12, 1.58, el);
+                    m.rightArm.rotation.set(
+                        THREE.MathUtils.lerp(-3.85, -Math.PI / 3.5, p),
+                        0,
+                        THREE.MathUtils.lerp(0.12, 0, p)
+                    );
+                    if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
+                }
+
+                // Trigger grab & toss independently of pose branches so frame skips never leave seaweed stuck
+                if (el >= 0.65 && !slot.currentAnim.grabbed) {
+                    slot.currentAnim.grabbed = true;
+                    if (el < 1.00 && slot.headSeaweedGroup) {
+                        if (slot.headSeaweedGroup.parent) slot.headSeaweedGroup.parent.remove(slot.headSeaweedGroup);
+                        slot.headSeaweedGroup.position.set(0, -0.74, 0.04);
+                        slot.headSeaweedGroup.rotation.set(0, 0, 0);
+                        m.rightArm.add(slot.headSeaweedGroup);
+                    }
+                }
+                if (el >= 1.00 && !slot.currentAnim.tossed) {
+                    slot.currentAnim.tossed = true;
+                    if (slot.headSeaweedGroup) {
+                        const sw = slot.headSeaweedGroup;
+                        slot.headSeaweedGroup = null;
+                        slot.charGroup.updateMatrixWorld(true);
+                        ensureOctoTempVecs();
+                        const worldQuat = new THREE.Quaternion();
+                        sw.getWorldPosition(_octoVecA);
+                        sw.getWorldQuaternion(worldQuat);
+                        if (sw.parent) sw.parent.remove(sw);
+                        sw.position.copy(_octoVecA);
+                        sw.quaternion.copy(worldQuat);
+                        scene.add(sw);
+                        activeTossedProps.push({
+                            mesh: sw,
+                            velocity: new THREE.Vector3(0.85 + Math.random() * 0.55, 4.4, -5.6),
+                            rotVel: new THREE.Vector3(-7.5, 2.5, -5.5),
+                            gravity: 12.0,
+                            life: 1.35,
+                            maxLife: 1.35
+                        });
+                    }
+                }
+
+                if (el >= 1.58) {
+                    clearSlotSeaweed(slot);
+                    m.rightArm.rotation.set(-Math.PI / 3.5, 0, 0);
+                    if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
+                    slot.currentAnim = null;
                 }
             }
         };
@@ -3109,6 +3308,7 @@
         if (!isInitialized) return;
         const slot = chairSlots.find(s => s.player && s.player.id === playerId);
         if (!slot) return;
+        clearSlotWetEffects(slot);
         if (slot.avatarMeshes && slot.avatarMeshes.labelSprite && slot.player) {
             updateNameLabel(slot.avatarMeshes.labelSprite, slot.player.name || '플레이어', slot.player.splashCount || 0);
         }
@@ -3416,6 +3616,107 @@
         }
     }
 
+    function spawnFaceWaterDrop(slot) {
+        if (!scene || !slot || !slot.avatarMeshes || !slot.avatarMeshes.headGroup) return;
+        if (!sharedWaterDropGeo) sharedWaterDropGeo = new THREE.SphereGeometry(0.045, 7, 7);
+        ensureOctoTempVecs();
+        _octoVecA.set(
+            (Math.random() - 0.5) * 0.72,
+            -0.30 + Math.random() * 0.42,
+            0.48 + Math.random() * 0.12
+        );
+        slot.charGroup.updateMatrixWorld(true);
+        slot.avatarMeshes.headGroup.localToWorld(_octoVecA);
+
+        const pMat = new THREE.MeshBasicMaterial({
+            color: Math.random() < 0.5 ? 0x7dd3fc : 0xbae6fd,
+            transparent: true,
+            opacity: 0.92
+        });
+        const drop = new THREE.Mesh(sharedWaterDropGeo, pMat);
+        drop.position.copy(_octoVecA);
+        drop.scale.set(0.72, 1.55, 0.72);
+        drop.velocity = new THREE.Vector3(
+            (Math.random() - 0.5) * 0.22,
+            -0.25 - Math.random() * 0.35,
+            0.16 + Math.random() * 0.20
+        );
+        drop.gravity = 7.5;
+        drop.life = 0.55 + Math.random() * 0.22;
+        drop.maxLife = drop.life;
+        scene.add(drop);
+        activeParticles.push(drop);
+    }
+
+    function buildHeadSeaweed3D() {
+        const g = new THREE.Group();
+        const darkGreen = createMat(0x14532d, 0.22, 0.08);
+        const midGreen = createMat(0x1b4332, 0.22, 0.08);
+        const lushGreen = createMat(0x2d6a4f, 0.22, 0.08);
+
+        // Wet seaweed pad resting on crown of head
+        const crownPad = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), darkGreen);
+        crownPad.scale.set(1.25, 0.28, 1.05);
+        crownPad.position.set(0, 0.04, 0.02);
+        g.add(crownPad);
+
+        // 5 wavy wet ribbon fronds draping over forehead & right temple
+        const frondSpecs = [
+            { x: -0.14, y: 0.03, z: 0.22, len: 0.52, w: 0.11, rx: 0.38, rz: 0.22, mat: midGreen },
+            { x: 0.02, y: 0.04, z: 0.25, len: 0.58, w: 0.12, rx: 0.42, rz: -0.10, mat: darkGreen },
+            { x: 0.17, y: 0.02, z: 0.20, len: 0.50, w: 0.10, rx: 0.34, rz: -0.28, mat: lushGreen },
+            { x: 0.26, y: 0.00, z: 0.05, len: 0.46, w: 0.095, rx: 0.14, rz: -0.52, mat: midGreen },
+            { x: -0.22, y: 0.01, z: 0.10, len: 0.42, w: 0.09, rx: 0.20, rz: 0.42, mat: lushGreen }
+        ];
+        frondSpecs.forEach((spec, idx) => {
+            const frond = new THREE.Group();
+            frond.position.set(spec.x, spec.y, spec.z);
+            frond.rotation.set(spec.rx, 0, spec.rz);
+
+            const seg1 = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.len * 0.55, 0.028), spec.mat);
+            seg1.position.set(0, -spec.len * 0.27, 0);
+            seg1.rotation.z = idx % 2 === 0 ? 0.14 : -0.14;
+            frond.add(seg1);
+
+            const seg2 = new THREE.Mesh(new THREE.BoxGeometry(spec.w * 0.82, spec.len * 0.48, 0.024), spec.mat);
+            seg2.position.set(idx % 2 === 0 ? -0.035 : 0.035, -spec.len * 0.72, 0.025);
+            seg2.rotation.z = idx % 2 === 0 ? -0.22 : 0.22;
+            seg2.rotation.x = -0.16;
+            frond.add(seg2);
+
+            g.add(frond);
+        });
+        return g;
+    }
+
+    function clearSlotSeaweed(slot) {
+        if (!slot || !slot.headSeaweedGroup) return;
+        const sw = slot.headSeaweedGroup;
+        slot.headSeaweedGroup = null;
+        if (sw.parent) sw.parent.remove(sw);
+        disposeObjectGroup(sw);
+    }
+
+    function clearSlotWetEffects(slot) {
+        if (!slot) return;
+        slot.wetDripUntil = 0;
+        slot.lastDripTime = 0;
+        if (slot.avatarMeshes && slot.avatarMeshes.faceDripBeads) {
+            slot.avatarMeshes.faceDripBeads.visible = false;
+        }
+        clearSlotSeaweed(slot);
+    }
+
+    function clearActiveTossedProps() {
+        while (activeTossedProps.length > 0) {
+            const prop = activeTossedProps.pop();
+            if (prop && prop.mesh) {
+                if (prop.mesh.parent) prop.mesh.parent.remove(prop.mesh);
+                disposeObjectGroup(prop.mesh);
+            }
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────
     // 13. Roaming Animals
     // ─────────────────────────────────────────────────────────────
@@ -3575,6 +3876,23 @@
                     scene.add(puff);
                     activeParticles.push(puff);
                 }
+                if (slot.wetDripUntil > time && slot.charGroup.visible) {
+                    if (slot.avatarMeshes.faceDripBeads) {
+                        slot.avatarMeshes.faceDripBeads.visible = true;
+                        slot.avatarMeshes.faceDripBeads.children.forEach(bead => {
+                            const cfg = bead.userData;
+                            const u = (time * cfg.speed + cfg.phase) % 1;
+                            bead.position.set(cfg.baseX, THREE.MathUtils.lerp(0.24, -0.34, u), cfg.baseZ);
+                        });
+                    }
+                    const interval = (slot.currentAnim && slot.currentAnim.type === 'swim_return') ? 0.11 : 0.14;
+                    if (time - (slot.lastDripTime || 0) >= interval) {
+                        slot.lastDripTime = time;
+                        spawnFaceWaterDrop(slot);
+                    }
+                } else if (slot.avatarMeshes.faceDripBeads && slot.avatarMeshes.faceDripBeads.visible) {
+                    slot.avatarMeshes.faceDripBeads.visible = false;
+                }
             }
         });
 
@@ -3597,6 +3915,22 @@
                     p.scale.setScalar(s);
                 }
                 p.material.opacity = Math.max(0, p.life / p.maxLife);
+            }
+        }
+
+        for (let i = activeTossedProps.length - 1; i >= 0; i--) {
+            const prop = activeTossedProps[i];
+            prop.life -= delta;
+            if (prop.life <= 0 || prop.mesh.position.y < -1.5) {
+                scene.remove(prop.mesh);
+                disposeObjectGroup(prop.mesh);
+                activeTossedProps.splice(i, 1);
+            } else {
+                prop.mesh.position.addScaledVector(prop.velocity, delta);
+                prop.velocity.y -= prop.gravity * delta;
+                prop.mesh.rotation.x += prop.rotVel.x * delta;
+                prop.mesh.rotation.y += prop.rotVel.y * delta;
+                prop.mesh.rotation.z += prop.rotVel.z * delta;
             }
         }
 
@@ -3823,6 +4157,7 @@
                 activeSaltAnims.splice(i, 1);
             }
         }
+        clearSlotWetEffects(slot);
 
         slot.currentAnim = 'salt-abduct';
         slot.charGroup.visible = true;
@@ -4543,6 +4878,7 @@
             if (onSubmerged) setTimeout(onSubmerged, 200);
             return;
         }
+        clearSlotWetEffects(slot);
         for (let i = activeOctopusAnims.length - 1; i >= 0; i--) {
             if (activeOctopusAnims[i].slot === slot) {
                 activeOctopusAnims[i].onSubmerged = null;
@@ -4588,12 +4924,107 @@
         });
     }
 
+    function computeChairAvoidancePassX(startX, targetX = 0) {
+        const chairXs = chairSlots.map(s => s.x).sort((a, b) => a - b);
+        if (chairXs.length === 0) return 0;
+
+        const MIN_CLEARANCE = 1.65;
+        const candidates = [];
+        if (chairXs.every(cx => Math.abs(cx - 0) >= MIN_CLEARANCE)) {
+            candidates.push(0);
+        }
+        for (let k = 0; k < chairXs.length - 1; k++) {
+            const halfGap = (chairXs[k + 1] - chairXs[k]) * 0.5;
+            if (halfGap >= MIN_CLEARANCE) {
+                candidates.push((chairXs[k] + chairXs[k + 1]) * 0.5);
+            }
+        }
+        candidates.push(chairXs[0] - 2.35);
+        candidates.push(chairXs[chairXs.length - 1] + 2.35);
+
+        let best = candidates[0];
+        let bestCost = Infinity;
+        for (let i = 0; i < candidates.length; i++) {
+            const c = candidates[i];
+            const cost = Math.abs(c - startX) * 0.35 + Math.abs(c - targetX) * 1.15;
+            if (cost < bestCost) {
+                bestCost = cost;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    function lerpAngleShortest(a, b, t) {
+        const diff = ((b - a + Math.PI) % (Math.PI * 2) + (Math.PI * 2)) % (Math.PI * 2) - Math.PI;
+        return a + diff * clamp01(t);
+    }
+
+    function buildOctopusSeatWaypoints(centerX, centerZ, targetX, targetZ) {
+        if (Math.abs(targetX - centerX) < 0.15) {
+            return [{ x: centerX, z: centerZ }, { x: targetX, z: targetZ }];
+        }
+        return [
+            { x: centerX, z: centerZ },
+            { x: THREE.MathUtils.lerp(centerX, targetX, 0.88), z: centerZ },
+            { x: targetX, z: centerZ - 0.25 },
+            { x: targetX, z: targetZ }
+        ];
+    }
+
+    function samplePolylinePos2D(points, u) {
+        if (!points || points.length === 0) return { x: 0, z: 0 };
+        if (points.length === 1) return { x: points[0].x, z: points[0].z };
+
+        const cum = [0];
+        let totalLen = 0;
+        for (let i = 1; i < points.length; i++) {
+            const dx = points[i].x - points[i - 1].x;
+            const dz = points[i].z - points[i - 1].z;
+            totalLen += Math.hypot(dx, dz);
+            cum.push(totalLen);
+        }
+        if (totalLen < 1e-5) {
+            return { x: points[points.length - 1].x, z: points[points.length - 1].z };
+        }
+        const targetDist = clamp01(u) * totalLen;
+        for (let i = 1; i < points.length; i++) {
+            if (targetDist <= cum[i] || i === points.length - 1) {
+                const segLen = Math.max(1e-5, cum[i] - cum[i - 1]);
+                const segT = clamp01((targetDist - cum[i - 1]) / segLen);
+                return {
+                    x: THREE.MathUtils.lerp(points[i - 1].x, points[i].x, segT),
+                    z: THREE.MathUtils.lerp(points[i - 1].z, points[i].z, segT)
+                };
+            }
+        }
+        return { x: points[0].x, z: points[0].z };
+    }
+
+    function samplePolyline2D(points, u) {
+        if (!points || points.length === 0) return { x: 0, z: 0, dx: 0, dz: 1 };
+        if (points.length === 1) return { x: points[0].x, z: points[0].z, dx: 0, dz: 1 };
+
+        const uc = clamp01(u);
+        const pos = samplePolylinePos2D(points, uc);
+        const pPrev = samplePolylinePos2D(points, clamp01(uc - 0.035));
+        const pNext = samplePolylinePos2D(points, clamp01(uc + 0.035));
+        const dx = pNext.x - pPrev.x;
+        const dz = pNext.z - pPrev.z;
+        const segD = Math.hypot(dx, dz);
+        if (segD > 1e-5) {
+            return { x: pos.x, z: pos.z, dx: dx / segD, dz: dz / segD };
+        }
+        return { x: pos.x, z: pos.z, dx: 0, dz: 1 };
+    }
+
     function triggerOctopusSuccessShow(playerId, onFinished) {
         const slot = chairSlots.find(s => s.player && s.player.id === playerId);
         if (!isInitialized || !slot) {
             if (onFinished) setTimeout(onFinished, 200);
             return;
         }
+        clearSlotWetEffects(slot);
         for (let i = activeOctopusAnims.length - 1; i >= 0; i--) {
             if (activeOctopusAnims[i].slot === slot) {
                 activeOctopusAnims[i].onSubmerged = null;
@@ -4653,15 +5084,30 @@
         // Zoom all players' 3D cameras smoothly onto the rising diver for the "아싸!" surface ceremony
         startCameraFocus({ x: deepX, y: 1.25, z: deepZ }, 7.4, 0.08, 1.26);
 
+        const passX = computeChairAvoidancePassX(deepX, 0);
+        const walkWaypoints = Math.abs(passX) < 0.08
+            ? [{ x: 0, z: 2.2 }, { x: 0, z: 8.6 }]
+            : [
+                { x: passX, z: 2.2 },
+                { x: passX, z: 7.75 },
+                { x: passX * 0.85, z: 8.35 },
+                { x: passX * 0.55, z: 8.6 },
+                { x: 0, z: 8.6 }
+            ];
+
         activeOctopusAnims.push({
             mode: 'show',
             slot,
             startPerf: performance.now(),
             elapsed: 0,
-            total: 12.4 * scale,
+            total: 19.4 * scale,
             scale,
             deepX,
             deepZ,
+            passX,
+            walkWaypoints,
+            walkYaw: null,
+            seatYaw: null,
             centerX: 0,
             centerZ: 8.6,
             octoMesh,
@@ -4674,6 +5120,7 @@
             cameraReleased: false,
             ceremonyBurstDone: false,
             lastSauceDropPerf: 0,
+            lastOctoDripTime: 0,
             tearSplatterDone: false,
             surfaceSplashDone: false,
             finished: false,
@@ -4826,6 +5273,14 @@
                 if (anim.sauceStreamMesh) anim.sauceStreamMesh.visible = false;
                 if (anim.stretchBridgeMesh) anim.stretchBridgeMesh.visible = false;
 
+                if (t >= 2.3) {
+                    if (!anim.cameraReleased) {
+                        anim.cameraReleased = true;
+                        releaseCameraFocus();
+                    }
+                    if (anim.ceremonySprite) anim.ceremonySprite.visible = false;
+                }
+
                 if (t < 2.3) {
                     // Phase 1: Surface "아싸!" skyward ceremony with zoomed-in all-player camera
                     anim.phaseName = 'ceremony';
@@ -4851,41 +5306,64 @@
                         anim.ceremonyBurstDone = true;
                         createWaterSplash(anim.deepX, 0.3, anim.deepZ, 1.45);
                     }
-                } else if (t < 3.7) {
-                    // Phase 2: Release camera smoothly & belly-down swim back to shore, then stand up onto beach sand
-                    anim.phaseName = 'return_shore';
-                    if (!anim.cameraReleased) {
-                        anim.cameraReleased = true;
-                        releaseCameraFocus();
-                    }
-                    if (anim.ceremonySprite) anim.ceremonySprite.visible = false;
-                    const p = clamp01((t - 2.3) / 1.4);
+                } else if (t < 5.0) {
+                    // Phase 2a: Release camera smoothly & calm belly-down swim back to clear shoreline gap
+                    anim.phaseName = 'swim_return';
+                    const p = clamp01((t - 2.3) / 2.7);
                     const ease = p * p * (3 - 2 * p);
-                    const px = THREE.MathUtils.lerp(anim.deepX, anim.centerX, ease);
-                    const pz = THREE.MathUtils.lerp(anim.deepZ, anim.centerZ, ease);
-                    let py;
-                    const swimPitch = THREE.MathUtils.lerp(Math.PI * 0.40, 0, smoothstep(1.2, 2.5, pz));
-                    if (pz < 2.1) {
-                        py = 0.08 + Math.sin(t * 3.5) * 0.05;
-                    } else {
-                        const landBlend = smoothstep(2.1, 3.2, pz);
-                        const walkStandY = getBeachHeight(px, pz) + CHAR_GROUND_STAND_OFFSET + Math.abs(Math.sin(t * 12)) * 0.09;
-                        py = THREE.MathUtils.lerp(0.08, walkStandY, landBlend);
+                    const px = THREE.MathUtils.lerp(anim.deepX, anim.passX, ease);
+                    const pz = THREE.MathUtils.lerp(anim.deepZ, 2.2, ease);
+                    const swimYaw = Math.atan2(anim.passX - anim.deepX, 2.2 - anim.deepZ);
+                    slot.charGroup.position.set(px, 0.08 + Math.sin(t * 3.5) * 0.05, pz);
+                    slot.charGroup.rotation.order = 'YXZ';
+                    slot.charGroup.rotation.set(Math.PI * 0.40, swimYaw, 0);
+                    if (m) {
+                        if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
+                        m.rightArm.scale.set(1, 1, 1);
+                        m.rightArm.rotation.set(-2.35, 0, -0.22);
+                        m.leftArm.scale.set(1, 1, 1);
+                        m.leftArm.rotation.set(t * 5.2, 0, 0.15);
+                        m.leftLeg.rotation.set(Math.sin(t * 10.5) * 0.40, 0, 0);
+                        m.rightLeg.rotation.set(-Math.sin(t * 10.5) * 0.40, 0, 0);
                     }
-                    slot.charGroup.position.set(px, py, pz);
-                    slot.charGroup.rotation.order = 'XYZ';
-                    slot.charGroup.rotation.set(swimPitch, 0, 0);
+                    if (Math.random() < 0.20) {
+                        createWaterSplash(px, 0.05, pz - 0.5, 0.28);
+                    }
+                } else if (t < 7.2) {
+                    // Phase 2b: Stand up at shoreline & walk around chairs to center front without clipping chairs
+                    anim.phaseName = 'walk_around_chairs';
+                    const p = clamp01((t - 5.0) / 2.2);
+                    const ease = p * p * (3 - 2 * p);
+                    const pt = samplePolyline2D(anim.walkWaypoints, ease);
+                    const landBlend = smoothstep(0, 0.45, t - 5.0);
+                    const pitch = THREE.MathUtils.lerp(Math.PI * 0.40, 0, landBlend);
+                    const walkStandY = getBeachHeight(pt.x, pt.z) + CHAR_GROUND_STAND_OFFSET + Math.abs(Math.sin(t * 11)) * 0.08;
+                    const py = THREE.MathUtils.lerp(0.08, walkStandY, landBlend);
+                    const moveYaw = Math.atan2(pt.dx, pt.dz);
+                    const turnFace = smoothstep(0.82, 1.0, p);
+                    const desiredYaw = lerpAngleShortest(moveYaw, 0, turnFace);
+                    anim.walkYaw = (anim.walkYaw === null || anim.walkYaw === undefined)
+                        ? desiredYaw
+                        : lerpAngleShortest(anim.walkYaw, desiredYaw, Math.min(1, (delta || 0.016) * 12));
+                    slot.charGroup.position.set(pt.x, py, pt.z);
+                    slot.charGroup.rotation.order = 'YXZ';
+                    slot.charGroup.rotation.set(pitch, anim.walkYaw, 0);
                     if (m) {
                         if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
                         m.rightArm.scale.set(1, 1, 1);
                         m.rightArm.rotation.set(-2.05, 0, -0.25);
-                        m.leftArm.rotation.set(pz < 2.2 ? (t * 5.2) : (Math.sin(t * 9) * 0.3), 0, 0.15);
-                        m.leftLeg.rotation.set(Math.sin(t * 11) * 0.45, 0, 0);
-                        m.rightLeg.rotation.set(-Math.sin(t * 11) * 0.45, 0, 0);
+                        m.leftArm.scale.set(1, 1, 1);
+                        m.leftArm.rotation.set(Math.sin(t * 9) * 0.35, 0, 0.15);
+                        m.leftLeg.rotation.set(Math.sin(t * 11) * 0.48, 0, 0);
+                        m.rightLeg.rotation.set(-Math.sin(t * 11) * 0.48, 0, 0);
                     }
-                } else if (t < 11.3) {
-                    // Phase 3: Center front on flat sand — Hold 1 tentacle, squirt red chojang directly onto that leg,
-                    // insert into mouth through max backward head tilt then snap off, then closed-mouth "오물오물" chew!
+                    if (t < 6.4 && nowSec - (anim.lastOctoDripTime || 0) > 0.15) {
+                        anim.lastOctoDripTime = nowSec;
+                        spawnFaceWaterDrop(slot);
+                    }
+                } else if (t < 17.9) {
+                    // Phase 3: Center front on flat sand — Rummage pocket twice, pull out & shake chojang down 3 times,
+                    // squirt red chojang onto tentacle, insert into mouth through max backward head tilt then snap off, then chew!
                     const centerStandY = getBeachHeight(anim.centerX, anim.centerZ) + CHAR_GROUND_STAND_OFFSET;
                     slot.charGroup.position.set(anim.centerX, centerStandY, anim.centerZ);
                     slot.charGroup.rotation.order = 'XYZ';
@@ -4894,10 +5372,93 @@
                         m.leftLeg.rotation.set(0, 0, 0);
                         m.rightLeg.rotation.set(0, 0, 0);
 
-                        if (t < 5.9) {
-                            // 3a: Hold single tentacle forward-inward & squirt chojang directly onto that tentacle (2.2s)
+                        if (t < 8.6) {
+                            // 3a: Free (left) hand reaches into pocket & rummages twice for chojang bottle (1.4s)
+                            anim.phaseName = 'pocket_rummage';
+                            const u = clamp01((t - 7.2) / 1.4);
+                            if (anim.chojangMesh) anim.chojangMesh.visible = false;
+                            if (anim.octoMesh && anim.octoMesh.userData.gripLegUpper) {
+                                anim.octoMesh.userData.gripLegUpper.visible = true;
+                            }
+                            m.rightArm.scale.set(1, 1, 1);
+                            m.rightArm.rotation.set(-1.68, 0, -0.24);
+                            if (u < 0.16) {
+                                const c = smoothstep(0, 0.16, u);
+                                m.leftArm.rotation.set(THREE.MathUtils.lerp(-0.1, -0.28, c), 0, THREE.MathUtils.lerp(0.1, 0.28, c));
+                                m.leftArm.scale.set(1, THREE.MathUtils.lerp(1.0, 0.90, c), 1);
+                                if (m.headGroup) m.headGroup.rotation.set(0.24 * c, -0.20 * c, 0.08 * c);
+                            } else if (u < 0.90) {
+                                const rp = ((u - 0.16) / 0.74) * Math.PI * 4;
+                                m.leftArm.rotation.set(-0.28 + Math.sin(rp) * 0.16, 0, 0.28 + Math.cos(rp) * 0.09);
+                                m.leftArm.scale.set(1, 0.90 - Math.abs(Math.sin(rp)) * 0.08, 1);
+                                if (m.headGroup) m.headGroup.rotation.set(0.24 + Math.sin(rp) * 0.04, -0.20, 0.08);
+                            } else {
+                                const c = clamp01((u - 0.90) / 0.10);
+                                m.leftArm.rotation.set(THREE.MathUtils.lerp(-0.28, -0.55, c), 0, THREE.MathUtils.lerp(0.28, 0.30, c));
+                                m.leftArm.scale.set(1, THREE.MathUtils.lerp(0.90, 1.0, c), 1);
+                                if (m.headGroup) m.headGroup.rotation.set(0.24, -0.20, 0.08);
+                            }
+                        } else if (t < 10.3) {
+                            // 3b: Pull chojang bottle out of pocket & shake downward 3 times to gather sauce at nozzle (1.7s)
+                            anim.phaseName = 'chojang_shake';
+                            const u = clamp01((t - 8.6) / 1.7);
+                            m.leftArm.scale.set(1, 1, 1);
+                            m.rightArm.scale.set(1, 1, 1);
+                            if (anim.octoMesh && anim.octoMesh.userData.gripLegUpper) {
+                                anim.octoMesh.userData.gripLegUpper.visible = true;
+                            }
+                            if (anim.chojangMesh) {
+                                anim.chojangMesh.visible = true;
+                                if (anim.chojangMesh.userData.squirt) anim.chojangMesh.userData.squirt.visible = false;
+                                if (anim.chojangMesh.userData.squirtStream) anim.chojangMesh.userData.squirtStream.visible = false;
+                            }
+                            if (u < 0.20) {
+                                const c = smoothstep(0, 0.20, u);
+                                m.leftArm.rotation.set(THREE.MathUtils.lerp(-0.55, -2.22, c), 0, THREE.MathUtils.lerp(0.30, 0.36, c));
+                                m.rightArm.rotation.set(THREE.MathUtils.lerp(-1.68, -1.82, c), 0, THREE.MathUtils.lerp(-0.24, -0.46, c));
+                                if (anim.chojangMesh) anim.chojangMesh.rotation.set(-Math.PI * 0.50, 0, -0.14);
+                                if (m.headGroup) {
+                                    m.headGroup.rotation.set(
+                                        THREE.MathUtils.lerp(0.24, 0.14, c),
+                                        THREE.MathUtils.lerp(-0.20, -0.12, c),
+                                        THREE.MathUtils.lerp(0.08, 0.03, c)
+                                    );
+                                }
+                            } else if (u < 0.88) {
+                                const sPhase = ((u - 0.20) / 0.68) * 3;
+                                const k = sPhase % 1;
+                                let downT;
+                                if (k < 0.32) {
+                                    downT = smoothstep(0, 0.32, k);
+                                } else if (k < 0.48) {
+                                    downT = 1 - 0.12 * smoothstep(0.32, 0.48, k);
+                                } else {
+                                    downT = 0.88 * (1 - smoothstep(0.48, 1.0, k));
+                                }
+                                m.leftArm.rotation.set(THREE.MathUtils.lerp(-2.22, -1.16, downT), 0, 0.36 + downT * 0.08);
+                                m.rightArm.rotation.set(-1.82, 0, -0.46);
+                                if (anim.chojangMesh) anim.chojangMesh.rotation.set(-Math.PI * 0.50 - downT * 0.28, 0, -0.14 - downT * 0.12);
+                                if (m.headGroup) m.headGroup.rotation.set(0.14 + downT * 0.08, -0.12, 0.03);
+                            } else {
+                                const b = smoothstep(0.88, 1.0, u);
+                                m.rightArm.rotation.set(THREE.MathUtils.lerp(-1.82, -1.92, b), 0, THREE.MathUtils.lerp(-0.46, -0.68, b));
+                                m.leftArm.rotation.set(THREE.MathUtils.lerp(-2.22, -2.08, b), 0, THREE.MathUtils.lerp(0.36, 0.64, b));
+                                if (anim.chojangMesh) {
+                                    anim.chojangMesh.rotation.set(
+                                        THREE.MathUtils.lerp(-Math.PI * 0.50, 0.42, b),
+                                        0,
+                                        THREE.MathUtils.lerp(-0.14, -2.18, b)
+                                    );
+                                }
+                                if (m.headGroup) {
+                                    m.headGroup.rotation.set(0.14, THREE.MathUtils.lerp(-0.12, 0.04, b), THREE.MathUtils.lerp(0.03, 0, b));
+                                }
+                            }
+                        } else if (t < 12.5) {
+                            // 3c: Hold single tentacle forward-inward & squirt chojang directly onto that tentacle (2.2s)
                             anim.phaseName = 'chojang_squirt';
-                            const sub = clamp01((t - 3.7) / 2.2);
+                            const sub = clamp01((t - 10.3) / 2.2);
+                            m.leftArm.scale.set(1, 1, 1);
                             m.rightArm.scale.set(1, 1, 1);
                             m.rightArm.rotation.set(-1.92, 0, -0.68);
                             m.leftArm.rotation.set(-2.08 + Math.sin(t * 6) * 0.04, 0, 0.64);
@@ -4946,10 +5507,10 @@
                                     );
                                 }
                             }
-                        } else if (t < 8.7) {
-                            // 3b: Insert sauced tentacle into mouth -> stay clamped in teeth until MAX backward head tilt -> snap off! (2.8s)
+                        } else if (t < 15.3) {
+                            // 3d: Insert sauced tentacle into mouth -> stay clamped in teeth until MAX backward head tilt -> snap off! (2.8s)
                             anim.phaseName = 'bite_tear';
-                            const u = clamp01((t - 5.9) / 2.8);
+                            const u = clamp01((t - 12.5) / 2.8);
                             if (anim.chojangMesh) {
                                 if (anim.chojangMesh.userData.squirt) anim.chojangMesh.userData.squirt.visible = false;
                                 if (anim.chojangMesh.userData.squirtStream) anim.chojangMesh.userData.squirtStream.visible = false;
@@ -5049,7 +5610,7 @@
                                 }
                             }
                         } else {
-                            // 3c: Closed-mouth "오물오물" chewing with one-sided bulging cheek (2.6s)
+                            // 3e: Closed-mouth "오물오물" chewing with one-sided bulging cheek (2.6s)
                             anim.phaseName = 'chew';
                             m.rightArm.scale.set(1, 1, 1);
                             m.rightArm.rotation.set(-1.18, -0.08, 0.25);
@@ -5097,10 +5658,10 @@
                             }
                         }
                     }
-                } else if (t < 12.4) {
-                    // Phase 4: Walk cleanly back to own seat across flat sand
+                } else if (t < 19.4) {
+                    // Phase 4: Walk cleanly along front sand back to own seat without clipping other chairs
                     anim.phaseName = 'walk_seat';
-                    const p = clamp01((t - 11.3) / 1.1);
+                    const p = clamp01((t - 17.9) / 1.5);
                     const ease = p * p * (3 - 2 * p);
                     if (anim.chojangMesh) anim.chojangMesh.visible = false;
                     if (anim.octoMesh) anim.octoMesh.visible = false;
@@ -5114,6 +5675,7 @@
                     }
                     if (m) {
                         m.rightArm.scale.set(1, 1, 1);
+                        m.leftArm.scale.set(1, 1, 1);
                         if (m.normalMouth) m.normalMouth.visible = true;
                         if (m.cheeks) {
                             m.cheeks.forEach((c, idx) => {
@@ -5122,13 +5684,19 @@
                             });
                         }
                     }
-                    const px = THREE.MathUtils.lerp(anim.centerX, slot.x, ease);
-                    const pz = THREE.MathUtils.lerp(anim.centerZ, slot.z + 0.1, ease);
-                    const standY = getBeachHeight(px, pz) + CHAR_GROUND_STAND_OFFSET;
-                    const seatBlend = smoothstep(0.72, 1.0, p);
+                    const liveSeatWaypoints = buildOctopusSeatWaypoints(anim.centerX, anim.centerZ, slot.x, slot.z + 0.1);
+                    const pt = samplePolyline2D(liveSeatWaypoints, ease);
+                    const standY = getBeachHeight(pt.x, pt.z) + CHAR_GROUND_STAND_OFFSET;
+                    const seatBlend = smoothstep(0.75, 1.0, p);
                     const py = THREE.MathUtils.lerp(standY, 2.4, seatBlend) + (1 - seatBlend) * Math.abs(Math.sin(t * 11)) * 0.08;
-                    slot.charGroup.position.set(px, py, pz);
-                    slot.charGroup.rotation.set(0, 0, 0);
+                    const moveYaw = Math.atan2(pt.dx, pt.dz);
+                    const seatTurn = smoothstep(0.75, 1.0, p);
+                    const desiredYaw = lerpAngleShortest(moveYaw, 0, seatTurn);
+                    anim.seatYaw = (anim.seatYaw === null || anim.seatYaw === undefined) ? 0 : anim.seatYaw;
+                    anim.seatYaw = lerpAngleShortest(anim.seatYaw, desiredYaw, Math.min(1, (delta || 0.016) * 12));
+                    slot.charGroup.position.set(pt.x, py, pt.z);
+                    slot.charGroup.rotation.order = 'YXZ';
+                    slot.charGroup.rotation.set(0, anim.seatYaw, 0);
                     if (m) {
                         if (m.headGroup) m.headGroup.rotation.set(0, 0, 0);
                         m.rightArm.rotation.set(Math.sin(t * 10) * 0.3, 0, 0);
@@ -6217,6 +6785,7 @@
             while (activeOctopusAnims.length > 0) {
                 finishOctopusAnimImmediate(activeOctopusAnims.pop());
             }
+            clearActiveTossedProps();
         }
     }
 

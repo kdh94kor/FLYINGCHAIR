@@ -9725,7 +9725,7 @@
 
         // ─── Octopus Haerujil ("낙지잡아와") System ──────────────────────────────
         const OCTOPUS_DIVE_BASE_MS = 4100;
-        const OCTOPUS_SHOW_BASE_MS = 12400;
+        const OCTOPUS_SHOW_BASE_MS = 19400;
         const OCTOPUS_DEATH_STUN_MS = 45000;
         const activeOctopuses = {}; // Host-authoritative hunts
         let clientOctopusState = null;
@@ -10972,7 +10972,7 @@
             show.textContent = '아싸!! 🐙🥢🧴 초장 물어뜯기 냠!';
             stage.appendChild(show);
             const scale = Math.max(0.05, Number(window.__TEST_OCTOPUS_SHOW_SCALE) || 1);
-            setTimeout(() => show.remove(), Math.round(12200 * scale));
+            setTimeout(() => show.remove(), Math.round(19200 * scale));
         }
         // ────────────────────────────────────────────────────────────────────────
 
